@@ -1,24 +1,30 @@
 {
-  "name": "dank-memer-reborn",
-  "version": "1.0.0",
-  "description": "A Discord.js v14 bot inspired by Dank Memer",
+  "name": "scarlett-stone-economy",
+  "version": "2.0.0",
+  "private": true,
+  "description": "A Discord economy bot built directly on the raw Discord API (REST + Gateway) with Components V2.",
+  "type": "module",
   "main": "src/index.js",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "start": "node src/index.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "node --watch src/index.js",
+    "sync-commands": "node scripts/sync-commands.js",
+    "emojis": "node scripts/emojis.js",
+    "check-data": "node scripts/check-data.js",
+    "test": "node --test --test-reporter=spec \"test/**/*.test.js\""
   },
   "keywords": [
     "discord",
     "bot",
-    "economy"
+    "economy",
+    "components-v2"
   ],
-  "author": "",
   "license": "ISC",
-  "type": "commonjs",
   "dependencies": {
-    "better-sqlite3": "^11.10.0",
-    "chalk": "^4.1.2",
-    "discord.js": "^14.16.3",
-    "dotenv": "^16.4.5"
+    "better-sqlite3": "^13.2.0",
+    "ws": "^8.23.1"
   }
 }
