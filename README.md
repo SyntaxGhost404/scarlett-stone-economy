@@ -124,6 +124,11 @@ Highlights:
 - **`/achievements`**: rewards and progress bars for each achievement, up to 5 per page, with a filter (All / Completed / In Progress) and Back / Refresh / Next.
 - **`/badges list`**: tiered progress with alternate-colour bars, upkeep markers and per-tier descriptions, with the same filter and pager. **`/badges manage`** (embed): choose a badge, then **Show in LBs**, **Show on Profile / Hide on Profile**, **Move Left** and **Move Right**.
 - **`/daily`**: coins with a streak bonus, the next item milestone, and a choice of two login rewards. The chosen button turns into a green **Claimed** button, and the choice can only be made once.
+- **`/multipliers`**: one page each for **Coins** (bonuses add up), **XP** (factors multiply) and **Luck** (better odds of success, rare finds and drops). Timed sources show when they expire.
+- **`/currencylog`**: every transaction with its context (who it was with, which adventure or job), items, currencies, boosts, XP and titles, filterable by kind.
+- **`/slots`** and **`/snakeeyes`**: embed reels that spin for a moment before stopping on the result. The round is settled before the first frame, so the animation can never change the outcome.
+- **`/search`**, **`/crime`**, **`/postmemes`** and **`/highlow`**: choices as buttons and menus in the message. After you choose, the options lock and your pick turns green or red. A prompt you never answer closes itself.
+- **Item names** accept typos everywhere (`/item`, `/use`, `/shop`, `/friends share`): "dimond" finds Diamond and "lc" finds Lucky Clover. If more than one item could match, the bot asks which one you meant.
 
 Buttons and menus only respond to the person they are meant for: whoever ran the command, or the recipient of a friend request. Everyone else gets a private "this menu belongs to …" notice. Buttons keep working after a restart, because all state lives in the custom ID and the database rather than in memory.
 

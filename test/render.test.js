@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness, customIds, findId } from './helpers/harness.js';
+import { allText, createHarness, customIds, findId } from './helpers/harness.js';
 import { PROGRESS_PIECES, UI } from '../src/ui/emoji.js';
 import { SLOT_SYMBOLS } from '../src/game/gambling.js';
 import { buildCatalog } from '../src/game/catalog.js';
 import { HELP_CATEGORIES } from '../src/commands/info.js';
+import { LEDGER_FILTERS } from '../src/game/economy.js';
 
 /** Long custom-emoji markup for every emoji name the bot uses (worst case for text length limits). */
 function everyEmoji() {
@@ -98,15 +99,50 @@ test('every view and page stays within Discord limits in the worst case', async 
     for (const c of HELP_CATEGORIES) await h.select(u, `help:cat:${u.id}`, [c.id], help);
     await run('advancements', { subcommand: 'levels' });
     await run('advancements', { subcommand: 'prestige' });
-    await run('multipliers');
+    const mult = await run('multipliers');
+    for (const kind of ['xp', 'luck', 'coins']) await h.select(u, `mult:kind:${u.id}`, [kind], mult);
     const log = await run('currencylog');
     await walkPages(h, u, log, 'log:page:', 5);
+    for (const filter of Object.keys(LEDGER_FILTERS)) await h.select(u, `log:filter:${u.id}`, [filter], log);
     await run('title', { subcommand: 'list' });
     await run('work', { subcommand: 'list' });
     await run('item', { options: [{ type: 3, name: 'item', value: 'duct_tape' }] });
     await run('compare', { options: [{ type: 6, name: 'user', value: '200000000000000000' }], resolved: { users: { 200000000000000000: h.user('200000000000000000') } } });
     await run('premium');
     await run('adventure');
+
+    // Earning and gambling screens at their largest: every prompt, result, timeout and animation frame.
+    game.effects.setGodMode(u.id, 3_600_000);
+    game.effects.grantPremium(u.id, 3_600_000);
+    for (const effect of ['lucky', 'studious', 'energized', 'courage']) game.effects.apply(u.id, effect, 1_800_000);
+    for (let i = 0; i < 6; i++) {
+        await run('beg');
+        for (const kind of ['dig', 'fish', 'hunt']) await run(kind);
+        for (const name of ['search', 'crime']) {
+            const prompt = await run(name);
+            await h.click(u, findId(prompt, `${name}:pick:`), prompt);
+        }
+        await run(i % 2 ? 'search' : 'crime'); // left unanswered: its timeout edit is rendered below
+        const hl = await run('highlow');
+        await h.click(u, findId(hl, 'hl:guess:'), hl);
+        await run('highlow');
+        let meme = await run('postmemes');
+        meme = (await h.select(u, findId(meme, 'pm:plat:'), [game.catalog.postmemes.platforms[i % 5].id], meme)).calls[0].body.data;
+        meme = (await h.select(u, findId(meme, 'pm:style:'), [game.catalog.postmemes.styles[i % 5].id], meme)).calls[0].body.data;
+        await h.click(u, findId(meme, 'pm:post:'), meme);
+        await run('postmemes');
+        const slot = await run('slots', { options: [{ type: 3, name: 'bet', value: 'max' }] });
+        await run('snakeeyes', { options: [{ type: 3, name: 'bet', value: 'max' }] });
+        await h.runFor(2_000);
+        await h.click(u, findId(slot, 'sl:pay:'), slot);
+        await h.runFor(62_000, 1_000);
+    }
+    const edits = h.api.calls.filter((c) => c.kind === 'edit').map((c) => allText(c.body));
+    assert.ok(edits.some((t) => t.includes('expired high-low game')), 'high-low timeout rendered');
+    assert.ok(edits.some((t) => /no meme got posted|moment passed/.test(t)), 'meme prompt timeout rendered');
+    assert.ok(edits.some((t) => /nerves|hesitated|searched nowhere|nothing got searched/.test(t)), 'search/crime timeout rendered');
+    assert.ok(edits.filter((t) => t.includes('Slot Machine')).length >= 18, 'every slot frame rendered');
+    assert.ok(edits.some((t) => t.includes('Snake Eyes Game')), 'snake eyes result rendered');
 
     h.assertClean();
     assert.equal(h.api.problems.length, 0);

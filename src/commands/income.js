@@ -1,12 +1,13 @@
 import { cid, intArg } from '../framework/customId.js';
-import { button, container, label, modal, radioGroup, row, separator, text, v2 } from '../ui/components.js';
+import { button, container, row, separator, stringSelect, text, v2 } from '../ui/components.js';
 import { emojis } from '../ui/emoji.js';
-import { coins, escapeMarkdown, fmt, possessive, safeName, ts } from '../ui/format.js';
+import { coins, duration, escapeMarkdown, fmt, ts } from '../ui/format.js';
 import { cooldownMessage, errorMessage, expiredMessage, notYourMenu } from '../ui/messages.js';
-import { fill, itemLabel, multiplierLine } from '../ui/views.js';
+import { fill, itemLabel } from '../ui/views.js';
 import { Colors } from '../ui/theme.js';
 import { TRIVIA_ANSWER_MS } from '../game/income.js';
 
+const V2_FLAG = 1 << 15;
 const ACCENT = { success: Colors.success, special: Colors.gold, fail: Colors.danger, fined: Colors.danger, both: Colors.success, coins: Colors.success, item: Colors.success, viral: Colors.gold, good: Colors.success, ok: Colors.info, flop: Colors.danger, dead: Colors.danger };
 
 export function replyCooldown(ctx, command, readyAt, key = command) {
@@ -21,9 +22,13 @@ export function replyCooldown(ctx, command, readyAt, key = command) {
     }));
 }
 
-function card(title, lines, accent) {
-    return v2([container([text([`### ${title}`, ...lines.filter(Boolean)].join('\n'))], { accent })]);
+/** "-# Multi Bonus: +381%", with the extra coins it paid when there were any. */
+export function bonusLine(percent, bonus = 0) {
+    return `-# Multi Bonus: +${fmt(percent)}%${bonus > 0 ? ` (${coins(bonus)})` : ''}`;
 }
+
+/** The user's coin multiplier, for results that paid nothing (so the bonus line still shows what they have). */
+const coinPercent = (game, userId, r) => (r.coins ? r.percent : game.multipliers.compute(userId, 'coins').total);
 
 // ── /beg ────────────────────────────────────────────────────────────────────
 
@@ -34,26 +39,35 @@ export const beg = {
         const game = ctx.app.game;
         const r = game.income.beg(ctx.userId);
         if (!r.ok) return replyCooldown(ctx, 'beg', r.readyAt);
-        const lines = [fill(game.catalog, r.template, r)];
-        if (r.outcome === 'special') lines.push('-# A rare stroke of luck!');
-        lines.push(multiplierLine(r));
-        return ctx.reply(card(escapeMarkdown(r.persona.name), lines, ACCENT[r.outcome]));
+        const footer = r.outcome === 'fail' ? `-# ${r.remark}` : bonusLine(r.percent, r.bonus);
+        return ctx.reply(v2([container([
+            text(`### ${escapeMarkdown(r.persona.name)}\n${fill(game.catalog, r.template, r)}`),
+            separator(),
+            text(footer),
+        ], { accent: ACCENT[r.outcome] })]));
     },
 };
 
 // ── /search and /crime (pick one of three) ──────────────────────────────────
 
-function choiceView({ title, subtitle, ns, ownerId, sessionId, options, expiresAt, picked, resultLines, accent = Colors.info, success }) {
-    const buttonsRow = row(...options.map((o) => {
-        let style = 'secondary';
-        if (picked === o.id) style = success ? 'success' : 'danger';
-        return button({ id: cid(ns, 'pick', ownerId, sessionId, o.id), label: o.name, style, disabled: Boolean(picked) || Boolean(resultLines) });
-    }));
-    const lines = resultLines ?? [subtitle, `-# Choose ${ts(expiresAt)}.`];
-    return v2([container([text([`### ${title}`, ...lines.filter(Boolean)].join('\n')), separator(), buttonsRow], { accent })]);
+function choiceButtons(ns, ownerId, sessionId, options, { picked = null, success = false, disabled = false } = {}) {
+    return row(...options.map((o) => button({
+        id: cid(ns, 'pick', ownerId, sessionId, o.id),
+        label: o.name,
+        style: picked === o.id ? (success ? 'success' : 'danger') : 'secondary',
+        disabled,
+    })));
 }
 
-function choiceCommand({ name, description, ns, start, pick, title, subtitle, resultTitle, timeoutLines, optionsOf, lookup }) {
+/** The question with its three buttons; `note` replaces them with a closing line (timeouts). */
+function choicePrompt({ heading, subtitle, buttons, note }) {
+    const parts = [text(`### ${heading}\n-# ${subtitle}`), separator()];
+    if (note) parts.push(text(note), separator());
+    parts.push(buttons);
+    return v2([container(parts, { accent: note ? Colors.neutral : Colors.info })]);
+}
+
+function choiceCommand({ name, description, ns, start, pick, heading, subtitle, resultHeading, timeout, optionsOf, lookup }) {
     return {
         name,
         description,
@@ -62,14 +76,17 @@ function choiceCommand({ name, description, ns, start, pick, title, subtitle, re
             const r = start(game, ctx.userId);
             if (!r.ok) return replyCooldown(ctx, name, r.readyAt);
             const options = optionsOf(r);
-            await ctx.reply(choiceView({ title, subtitle, ns, ownerId: ctx.userId, sessionId: r.sessionId, options, expiresAt: r.expiresAt }));
             const { applicationId, token, userId } = ctx;
+            await ctx.reply(choicePrompt({ heading: heading(userId), subtitle, buttons: choiceButtons(ns, userId, r.sessionId, options) }));
             ctx.app.later(r.expiresAt - game.now() + 500, async () => {
                 if (!game.sessions.take(r.sessionId, userId, name)) return;
-                await ctx.api.editOriginalResponse(applicationId, token, {
-                    flags: 1 << 15,
-                    components: choiceView({ title, ns, ownerId: userId, sessionId: r.sessionId, options, resultLines: timeoutLines, accent: Colors.neutral }).components,
+                const view = choicePrompt({
+                    heading: heading(userId),
+                    subtitle,
+                    note: game.rng.pick(timeout(game)),
+                    buttons: choiceButtons(ns, userId, r.sessionId, options, { disabled: true }),
                 });
+                await ctx.api.editOriginalResponse(applicationId, token, { flags: V2_FLAG, components: view.components });
             });
         },
         components: {
@@ -82,20 +99,14 @@ function choiceCommand({ name, description, ns, start, pick, title, subtitle, re
                 const options = r.options.map((id) => lookup(game, id));
                 const success = r.outcome === 'success' || r.outcome === 'special';
                 const lines = [fill(game.catalog, r.template, r)];
-                if (r.item && r.outcome === 'success') lines.push(`-# You also found **${itemLabel(game.catalog, r.item.id, r.item.qty)}**!`);
-                if (r.outcome === 'special') lines.push('-# A rare find!');
-                lines.push(multiplierLine(r));
-                return ctx.update(choiceView({
-                    title: resultTitle(ctx, r),
-                    ns,
-                    ownerId,
-                    sessionId,
-                    options,
-                    picked: optionId,
-                    success,
-                    resultLines: lines,
-                    accent: ACCENT[r.outcome],
-                }));
+                if (r.extra) lines.push(fill(game.catalog, r.extra, r));
+                return ctx.update(v2([container([
+                    text(`### ${resultHeading(ownerId, r)}\n${lines.join('\n')}`),
+                    separator(),
+                    text(bonusLine(coinPercent(game, ownerId, r), r.bonus)),
+                    separator(),
+                    choiceButtons(ns, ownerId, sessionId, options, { picked: optionId, success, disabled: true }),
+                ], { accent: ACCENT[r.outcome] })]));
             },
         },
     };
@@ -105,33 +116,31 @@ export const search = choiceCommand({
     name: 'search',
     description: 'Search a random spot for coins and items.',
     ns: 'search',
-    title: 'Where do you want to search?',
-    subtitle: 'Pick a spot below to start searching.',
-    timeoutLines: ['Nobody searched anywhere. The couch keeps its secrets.'],
+    heading: (userId) => `<@${userId}>, where do you want to search?`,
+    subtitle: 'Pick a spot below to start searching it!',
+    timeout: (game) => game.catalog.search.timeout,
     start: (game, userId) => game.income.searchStart(userId),
     pick: (game, userId, sessionId, id) => game.income.searchPick(userId, sessionId, id),
     optionsOf: (r) => r.locations,
     lookup: (game, id) => game.catalog.searchById.get(id),
-    resultTitle: (ctx, r) => `${possessive(safeName(ctx.displayName))} search: ${r.location.name}`,
+    resultHeading: (userId, r) => `<@${userId}> searched ${r.location.where}`,
 });
 
 export const crime = choiceCommand({
     name: 'crime',
     description: 'Commit a (fictional) crime for big coins, at a risk.',
     ns: 'crime',
-    title: 'Which crime do you want to commit?',
-    subtitle: 'Choose wisely. Getting caught can cost you.',
-    timeoutLines: ['You got cold feet and went home.'],
+    heading: (userId) => `<@${userId}>, which crime do you want to commit?`,
+    subtitle: 'Pick one below to commit it!',
+    timeout: (game) => game.catalog.crime.timeout,
     start: (game, userId) => game.income.crimeStart(userId),
     pick: (game, userId, sessionId, id) => game.income.crimePick(userId, sessionId, id),
     optionsOf: (r) => r.crimes,
     lookup: (game, id) => game.catalog.crimeById.get(id),
-    resultTitle: (ctx, r) => `${possessive(safeName(ctx.displayName))} crime: ${r.crime.name}`,
+    resultHeading: (userId, r) => `<@${userId}> committed ${r.crime.name}`,
 });
 
 // ── /dig /fish /hunt ────────────────────────────────────────────────────────
-
-const GATHER_TITLES = { dig: 'went digging', fish: 'went fishing', hunt: 'went hunting' };
 
 function gatherCommand(kind, description) {
     return {
@@ -142,11 +151,13 @@ function gatherCommand(kind, description) {
             const r = game.income.gather(ctx.userId, kind);
             if (!r.ok) return replyCooldown(ctx, kind, r.readyAt);
             const g = game.catalog.gathering[kind];
-            const lines = [fill(game.catalog, r.template, r)];
-            if (r.tokens) lines.push(`-# +${fmt(r.tokens)} ${emojis.ui('fishToken')} Fish Tokens`);
-            lines.push(multiplierLine(r));
-            if (r.broke) lines.push(`-# ${g.breakText.replace('{tool}', game.catalog.itemById.get(r.broke).name)}`);
-            return ctx.reply(card(`${safeName(ctx.displayName)} ${GATHER_TITLES[kind]}`, lines, ACCENT[r.outcome] ?? Colors.info));
+            const footer = [];
+            if (r.tokens) footer.push(`-# +${fmt(r.tokens)} ${emojis.ui('fishToken')} Fish Tokens`);
+            if (r.coins) footer.push(bonusLine(r.percent, r.bonus));
+            if (r.broke) footer.push(`-# ${g.breakText.replace('{tool}', game.catalog.itemById.get(r.broke).name)}`);
+            const parts = [text(fill(game.catalog, r.template, r))];
+            if (footer.length) parts.push(separator(), text(footer.join('\n')));
+            return ctx.reply(v2([container(parts, { accent: ACCENT[r.outcome] ?? Colors.info })]));
         },
     };
 }
@@ -155,7 +166,61 @@ export const dig = gatherCommand('dig', 'Dig for buried coins and critters (need
 export const fish = gatherCommand('fish', 'Cast a line for fish, loot and fish tokens (needs a fishing pole).');
 export const hunt = gatherCommand('hunt', 'Hunt for animals to sell (needs a hunting bow).');
 
-// ── /postmemes (modal with radio groups) ────────────────────────────────────
+// ── /postmemes (two selects and a Post button) ──────────────────────────────
+
+const PROMPT_TTL_MS = 60_000;
+const none = (value) => (value === '-' ? null : value);
+
+function platformSelect(pm, { ownerId, sessionId, platform, style, disabled }) {
+    return row(stringSelect({
+        id: cid('pm', 'plat', ownerId, sessionId, style ?? '-'),
+        placeholder: 'Choose a platform',
+        disabled,
+        options: pm.platforms.map((p) => ({ label: p.name, value: p.id, description: p.description, default: p.id === platform })),
+    }));
+}
+
+function styleSelect(pm, { ownerId, sessionId, platform, style, disabled }) {
+    return row(stringSelect({
+        id: cid('pm', 'style', ownerId, sessionId, platform ?? '-'),
+        placeholder: 'Choose a meme type',
+        disabled,
+        options: pm.styles.map((s) => ({ label: s.name, value: s.id, description: s.description, default: s.id === style })),
+    }));
+}
+
+const postButton = ({ ownerId, sessionId, platform, style, disabled }) =>
+    row(button({ id: cid('pm', 'post', ownerId, sessionId, platform ?? '-', style ?? '-'), label: 'Post', style: 'primary', disabled: disabled || !platform || !style }));
+
+/** The prompt. With `note` (a timeout), everything is disabled and the note explains why. */
+function memePrompt(game, { ownerId, sessionId, platform = null, style = null, note = null }) {
+    const pm = game.catalog.postmemes;
+    const banned = duration(game.catalog.settings.cooldowns.postmemes_dead[0] * 1000);
+    const state = { ownerId, sessionId, platform, style, disabled: Boolean(note) };
+    const parts = [
+        text(`### <@${ownerId}>, pick a platform and a meme type!\nPost something people love and you'll earn coins, maybe even loot. Post a dead meme, though, and you can't post again for **${banned}**!`),
+        separator(),
+    ];
+    if (note) parts.push(text(note), separator());
+    parts.push(platformSelect(pm, state), styleSelect(pm, state), postButton(state));
+    return v2([container(parts, { accent: note ? Colors.neutral : Colors.info })]);
+}
+
+function memeResult(game, r, { ownerId, sessionId }) {
+    const sub = (t) => t.replaceAll('{platform}', r.platform.name).replaceAll('{style}', r.style.name).replaceAll('{unit}', r.platform.unit);
+    const lines = [`### ${escapeMarkdown(sub(r.headline))}`, sub(r.template)];
+    const received = [];
+    if (r.coins) received.push(`- ${coins(r.coins)}`);
+    if (r.item) received.push(`- ${itemLabel(game.catalog, r.item.id, r.item.qty)}`);
+    if (received.length) lines.push('', '**You Received:**', ...received);
+    if (r.outcome === 'dead') lines.push('', `**You posted a dead meme, so you can't post another one until ${ts(r.readyAt)}.**`);
+    if (r.broke) lines.push('-# Your **Laptop** overheated and died. Get a new one from `/shop` or `/craft`.');
+    const parts = [text(lines.join('\n')), separator()];
+    if (r.coins) parts.push(text(bonusLine(r.percent, r.bonus)), separator());
+    const state = { ownerId, sessionId, platform: r.platform.id, style: r.style.id, disabled: true };
+    parts.push(styleSelect(game.catalog.postmemes, state), postButton(state));
+    return v2([container(parts, { accent: ACCENT[r.outcome] })]);
+}
 
 export const postmemes = {
     name: 'postmemes',
@@ -167,32 +232,36 @@ export const postmemes = {
         }
         const ready = game.cooldowns.readyAt(ctx.userId, 'postmemes');
         if (ready && !game.effects.isGodMode(game.users.get(ctx.userId))) return replyCooldown(ctx, 'postmemes', ready);
-        const pm = game.catalog.postmemes;
-        return ctx.showModal(modal({
-            id: cid('pm', 'post', ctx.userId),
-            title: 'Post a meme',
-            components: [
-                text('Pick where to post and what kind of meme. Post a dead meme and you will be banned from posting for **3 minutes**!'),
-                label({ label: 'Platform', component: radioGroup({ id: 'platform', options: pm.platforms.map((p) => ({ value: p.id, label: p.name, description: p.description })) }) }),
-                label({ label: 'Meme style', component: radioGroup({ id: 'style', options: pm.styles.map((s) => ({ value: s.id, label: s.name, description: s.description })) }) }),
-            ],
-        }));
+        const { applicationId, token, userId } = ctx;
+        const sessionId = game.sessions.create(userId, 'postmemes', {}, PROMPT_TTL_MS);
+        await ctx.reply(memePrompt(game, { ownerId: userId, sessionId }));
+        ctx.app.later(PROMPT_TTL_MS + 500, async () => {
+            if (!game.sessions.take(sessionId, userId, 'postmemes')) return;
+            const view = memePrompt(game, { ownerId: userId, sessionId, note: game.rng.pick(game.catalog.postmemes.timeout) });
+            await ctx.api.editOriginalResponse(applicationId, token, { flags: V2_FLAG, components: view.components });
+        });
     },
-    modals: {
-        async pm(ctx, { args }) {
-            const [ownerId] = args;
+    components: {
+        async pm(ctx, { action, args }) {
+            const [ownerId, sessionId, a, b] = args;
             if (ctx.userId !== ownerId) return ctx.reply(notYourMenu(ownerId, 'postmemes'));
             const game = ctx.app.game;
-            const r = game.income.postmeme(ownerId, ctx.field('platform'), ctx.field('style'));
-            if (!r.ok) return replyCooldown(ctx, 'postmemes', r.readyAt);
-            const text0 = r.template.replaceAll('{platform}', `**${r.platform.name}**`).replaceAll('{style}', `*${r.style.name}*`);
-            const lines = [text0];
-            if (r.coins) lines.push(`You earned **${coins(r.coins)}**${r.item ? ` and **${itemLabel(game.catalog, r.item.id, r.item.qty)}**` : ''}.`);
-            else if (r.item) lines.push(`You earned **${itemLabel(game.catalog, r.item.id, r.item.qty)}**.`);
-            if (r.outcome === 'dead') lines.push(`**You can't post another meme until ${ts(r.readyAt)}.**`);
-            lines.push(multiplierLine(r));
-            if (r.broke) lines.push('-# Your **Laptop** overheated and died. Get a new one from `/shop` or `/craft`.');
-            return ctx.reply(card(`${possessive(safeName(ctx.displayName))} meme post`, lines, ACCENT[r.outcome]));
+            const pm = game.catalog.postmemes;
+            if (action === 'plat' || action === 'style') {
+                if (!game.sessions.get(sessionId, ownerId, 'postmemes')) return ctx.reply(expiredMessage('postmemes'));
+                const platform = action === 'plat' ? ctx.values[0] : none(a);
+                const style = action === 'style' ? ctx.values[0] : none(a);
+                const known = (!platform || pm.platforms.some((p) => p.id === platform)) && (!style || pm.styles.some((s) => s.id === style));
+                if (!known) return ctx.reply(expiredMessage('postmemes'));
+                return ctx.update(memePrompt(game, { ownerId, sessionId, platform, style }));
+            }
+            if (action === 'post') {
+                const r = game.income.postmeme(ownerId, a, b, { sessionId });
+                if (r.expired) return ctx.reply(expiredMessage('postmemes'));
+                if (!r.ok) return replyCooldown(ctx, 'postmemes', r.readyAt);
+                return ctx.update(memeResult(game, r, { ownerId, sessionId }));
+            }
+            return ctx.reply(expiredMessage('postmemes'));
         },
     },
 };
@@ -264,20 +333,23 @@ const GUESSES = [
     { id: 'higher', label: 'Higher' },
 ];
 
-function highlowView({ name, ownerId, sessionId, hint, result }) {
-    const lines = [`### ${possessive(safeName(name))} High-Low game`];
-    if (!result) {
-        lines.push('I picked a secret number between **1** and **100**.', `Is it **higher** or **lower** than **${hint}**?`, '-# Think it is exactly the same? Hit JACKPOT for a huge prize.');
-    } else {
-        lines.push(...result.lines);
-    }
+const HIGHLOW_TITLES = { playing: 'high-low game', won: 'winning high-low game', lost: 'losing high-low game', expired: 'expired high-low game' };
+
+function highlowView({ ownerId, sessionId, state, body, footer, guess = null }) {
+    const done = state !== 'playing';
     const buttonsRow = row(...GUESSES.map((g) => {
         let style = g.id === 'jackpot' ? 'secondary' : 'primary';
-        if (result) style = result.guess === g.id ? (result.won ? 'success' : 'danger') : 'secondary';
-        return button({ id: cid('hl', 'guess', ownerId, sessionId, g.id), label: g.label, style, disabled: Boolean(result) });
+        if (done) style = guess === g.id ? (state === 'won' ? 'success' : 'danger') : 'secondary';
+        return button({ id: cid('hl', 'guess', ownerId, sessionId, g.id), label: g.label, style, disabled: done });
     }));
-    const accent = !result ? Colors.info : result.won ? (result.guess === 'jackpot' ? Colors.gold : Colors.success) : Colors.danger;
-    return v2([container([text(lines.join('\n')), separator(), buttonsRow], { accent })]);
+    const accent = state === 'playing' ? Colors.info : state === 'won' ? (guess === 'jackpot' ? Colors.gold : Colors.success) : state === 'expired' ? Colors.neutral : Colors.danger;
+    return v2([container([
+        text(`### <@${ownerId}>'s ${HIGHLOW_TITLES[state]}\n${body}`),
+        separator(),
+        text(footer),
+        separator(),
+        buttonsRow,
+    ], { accent })]);
 }
 
 export const highlow = {
@@ -287,14 +359,25 @@ export const highlow = {
         const game = ctx.app.game;
         const r = game.gambling.highlowStart(ctx.userId);
         if (!r.ok) return replyCooldown(ctx, 'highlow', r.readyAt);
-        const name = ctx.displayName;
-        await ctx.reply(highlowView({ name, ownerId: ctx.userId, sessionId: r.sessionId, hint: r.hint }));
         const { applicationId, token, userId } = ctx;
+        await ctx.reply(highlowView({
+            ownerId: userId,
+            sessionId: r.sessionId,
+            state: 'playing',
+            body: `I'm thinking of a secret number between **1** and **100**.\nIs it *higher* or *lower* than **${r.hint}**?`,
+            footer: '-# Think it is exactly the same number? Press JACKPOT!',
+        }));
         ctx.app.later(30_500, async () => {
             const session = game.sessions.take(r.sessionId, userId, 'highlow');
             if (!session) return;
-            const result = { won: false, guess: null, lines: [`You took too long! The hint was **${session.data.hint}** and the secret number was **${session.data.secret}**.`] };
-            await ctx.api.editOriginalResponse(applicationId, token, { flags: 1 << 15, components: highlowView({ name, ownerId: userId, sessionId: r.sessionId, hint: r.hint, result }).components });
+            const view = highlowView({
+                ownerId: userId,
+                sessionId: r.sessionId,
+                state: 'expired',
+                body: `Time's up! Your hint was **${session.data.hint}** and the secret number was **${session.data.secret}**.`,
+                footer: `-# ${game.catalog.highlow.timeout}`,
+            });
+            await ctx.api.editOriginalResponse(applicationId, token, { flags: V2_FLAG, components: view.components });
         });
     },
     components: {
@@ -304,11 +387,12 @@ export const highlow = {
             if (!GUESSES.some((g) => g.id === guess)) return ctx.reply(expiredMessage('highlow'));
             const r = ctx.app.game.gambling.highlowGuess(ownerId, sessionId, guess);
             if (!r) return ctx.reply(expiredMessage('highlow'));
-            const lines = [];
-            if (r.won && r.guess === 'jackpot') lines.push(`🎉 **JACKPOT!** The number was exactly **${r.secret}**!`, `You won **${coins(r.reward)}**!`);
-            else if (r.won) lines.push(`You won **${coins(r.reward)}**!`, `The hint was **${r.hint}** and the secret number was **${r.secret}**.`);
-            else lines.push('**You lost!**', `The hint was **${r.hint}** and the secret number was **${r.secret}**.`);
-            return ctx.update(highlowView({ name: ctx.displayName, ownerId, sessionId, hint: r.hint, result: { ...r, lines } }));
+            const reveal = `Your hint was **${r.hint}**. The secret number was **${r.secret}**.`;
+            if (r.won) {
+                const body = r.guess === 'jackpot' ? `**JACKPOT! You won ${coins(r.reward)}**! The secret number was exactly **${r.secret}**.` : `**You won ${coins(r.reward)}**! ${reveal}`;
+                return ctx.update(highlowView({ ownerId, sessionId, state: 'won', guess, body, footer: bonusLine(r.percent, r.bonus) }));
+            }
+            return ctx.update(highlowView({ ownerId, sessionId, state: 'lost', guess, body: `**You lost!** ${reveal}`, footer: `-# ${r.remark}` }));
         },
     },
 };

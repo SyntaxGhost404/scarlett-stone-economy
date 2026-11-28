@@ -20,7 +20,12 @@ export const settings = {
     /** Experience per gameplay action. */
     xp: { profit: 2, neutral: 1 },
     bank: { base: 5_000, perLevel: 1_000, perLevelGrowth: 100, perPrestigePerLevel: 10 },
+    /** Coin multiplier sources, in percent (they add up). */
     multiplier: { cap: 500, levelDivisor: 2, prestige: 5, badgeGold: 5, badgePlatinum: 10, premium: 50, lucky: 10 },
+    /** XP multiplier sources (they multiply). */
+    xpMultiplier: { cap: 3, premium: 1.25, perPrestige: 0.02, studious: 1.5 },
+    /** Luck, in percent (it adds up): raises success, rare-find and item-drop chances on chance-based commands. */
+    luck: { cap: 100, premium: 10, perPrestige: 1, lucky: 15, maxChance: 0.95 },
     effects: { energizedCooldownFactor: 0.75, courageCrimeBonus: 0.15 },
     daily: {
         base: 25_000,

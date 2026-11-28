@@ -22,6 +22,7 @@ export const shop = [
     { item: 'energy_drink', price: 5_000, currency: 'coins' },
     { item: 'liquid_courage', price: 3_000, currency: 'coins' },
     { item: 'lucky_clover', price: 25_000, currency: 'coins' },
+    { item: 'midnight_oil', price: 20_000, currency: 'coins' },
     { item: 'bank_note', price: 100_000, currency: 'coins' },
     { item: 'normie_box', price: 20_000, currency: 'coins' },
     { item: 'apple', price: 100, currency: 'coins' },

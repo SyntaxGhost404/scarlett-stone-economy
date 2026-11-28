@@ -8,6 +8,7 @@ import { errorMessage, expiredMessage, notYourMenu } from '../ui/messages.js';
 import { itemLabel, pagerRow } from '../ui/views.js';
 import { Colors } from '../ui/theme.js';
 import { xpForNextLevel } from '../game/data/levels.js';
+import { ownedItemChoices } from './choices.js';
 
 const SHARE_TTL_MS = 2 * 60_000;
 
@@ -159,12 +160,7 @@ export const friends = {
         },
     },
     async autocomplete(ctx) {
-        const game = ctx.app.game;
-        const query = ctx.focused.value.toLowerCase();
-        await ctx.autocomplete(game.inventory.list(ctx.userId)
-            .filter((e) => e.item.sellable !== false && e.item.name.toLowerCase().includes(query))
-            .slice(0, 25)
-            .map((e) => ({ name: `${e.item.name} (${e.quantity.toLocaleString('en-US')} owned)`, value: e.item.id })));
+        await ctx.autocomplete(ownedItemChoices(ctx.app.game, ctx.userId, ctx.focused.value, (item) => item.sellable !== false));
     },
     components: {
         async fr(ctx, { action, args }) {

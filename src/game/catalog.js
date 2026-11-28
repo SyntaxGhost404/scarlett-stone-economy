@@ -7,7 +7,7 @@ import { achievements } from './data/achievements.js';
 import { badges } from './data/badges.js';
 import { levelRewards, MAX_LEVEL } from './data/levels.js';
 import { settings } from './data/settings.js';
-import { beg, search, crime, gathering, postmemes } from './data/income.js';
+import { beg, search, crime, gathering, postmemes, highlow } from './data/income.js';
 import { jobs } from './data/jobs.js';
 import { triviaQuestions } from './data/trivia.js';
 import { adventures, GEAR_EFFECTS } from './data/adventures.js';
@@ -74,7 +74,14 @@ export function buildCatalog() {
             if (!['bankSpace', 'lootbox', 'effect', 'xp', 'premium'].includes(t)) problems.push(`${where}: unknown use type "${t}"`);
             if (t === 'lootbox' && !lootboxes[item.id]) problems.push(`${where}: lootbox has no loot table`);
             if (t === 'bankSpace' && !(item.use.min > 0 && item.use.max >= item.use.min)) problems.push(`${where}: invalid bank space range`);
-            if (t === 'effect' && !(item.use.duration > 0 && ['lucky', 'energized', 'courage'].includes(item.use.effect))) problems.push(`${where}: invalid effect`);
+            if (t === 'effect' && !(item.use.duration > 0 && ['lucky', 'energized', 'courage', 'studious'].includes(item.use.effect))) problems.push(`${where}: invalid effect`);
+        }
+        if (item.passive) {
+            const { coins, xp, luck, ...rest } = item.passive;
+            if (Object.keys(rest).length) problems.push(`${where}: unknown passive bonus ${Object.keys(rest).join(', ')}`);
+            if (coins !== undefined && !(Number.isInteger(coins) && coins > 0 && coins <= 100)) problems.push(`${where}: passive coins must be 1-100 (%)`);
+            if (luck !== undefined && !(Number.isInteger(luck) && luck > 0 && luck <= 100)) problems.push(`${where}: passive luck must be 1-100 (%)`);
+            if (xp !== undefined && !(xp > 1 && xp <= 3)) problems.push(`${where}: passive xp must be a factor above 1 and at most 3`);
         }
     }
 
@@ -186,6 +193,10 @@ export function buildCatalog() {
 
     // ── Income content ───────────────────────────────────────────────────────
     range(beg.coins, 'beg.coins', { min: 1 });
+    if (!beg.failRemarks?.length) problems.push('beg: needs failRemarks');
+    if (!search.foundItem?.length || search.foundItem.some((t) => !t.includes('{item}'))) problems.push('search: foundItem lines must all contain {item}');
+    if (!search.timeout?.length || !crime.timeout?.length || !postmemes.timeout?.length) problems.push('search, crime and postmemes need timeout lines');
+    if (!highlow.lossRemarks?.length || !highlow.timeout) problems.push('highlow: needs lossRemarks and a timeout line');
     for (const p of beg.personas) {
         if (!(p.chance > 0 && p.chance <= 1)) problems.push(`beg ${p.name}: chance must be in (0, 1]`);
         if (!p.success?.length || !p.fail?.length) problems.push(`beg ${p.name}: needs success and fail quotes`);
@@ -196,6 +207,7 @@ export function buildCatalog() {
         if (!ID_RE.test(loc.id) || locationIds.has(loc.id)) problems.push(`search ${loc.id}: invalid or duplicate id`);
         locationIds.add(loc.id);
         if (loc.name.length > 80) problems.push(`search ${loc.id}: name too long for a button`);
+        if (!loc.where || loc.where.length > 60) problems.push(`search ${loc.id}: needs a "where" phrase (at most 60 characters)`);
         range(loc.coins, `search ${loc.id}.coins`, { min: 1 });
         for (const d of loc.drops ?? []) hasItem(d.id, `search ${loc.id}`);
         if (loc.special) hasItem(loc.special.item, `search ${loc.id} special`);
@@ -221,8 +233,12 @@ export function buildCatalog() {
         if (!knownStats.has(g.stat)) problems.push(`${name}: unknown stat "${g.stat}"`);
     }
     for (const tier of Object.values(postmemes.rewards)) for (const id of tier.items) hasItem(id, 'postmemes rewards');
-    if (postmemes.platforms.length < 2 || postmemes.platforms.length > 10) problems.push('postmemes: need 2-10 platforms (radio group limit)');
-    if (postmemes.styles.length < 2 || postmemes.styles.length > 10) problems.push('postmemes: need 2-10 styles (radio group limit)');
+    if (postmemes.platforms.length < 2 || postmemes.platforms.length > 25) problems.push('postmemes: need 2-25 platforms (select menu limit)');
+    if (postmemes.styles.length < 2 || postmemes.styles.length > 25) problems.push('postmemes: need 2-25 styles (select menu limit)');
+    for (const pl of postmemes.platforms) if (!pl.unit) problems.push(`postmemes ${pl.id}: needs a "unit" (e.g. views)`);
+    for (const outcome of ['viral', 'good', 'ok', 'flop', 'dead']) {
+        if (!postmemes.headlines[outcome]?.length || !postmemes.bodies[outcome]?.length) problems.push(`postmemes: needs headlines and bodies for "${outcome}"`);
+    }
 
     const jobIds = new Set();
     for (const job of jobs) {
@@ -309,6 +325,7 @@ export function buildCatalog() {
         crimeById: indexBy(crime.crimes),
         gathering,
         postmemes,
+        highlow,
         trivia: triviaQuestions,
         adventures,
         adventureById: indexBy(adventures),

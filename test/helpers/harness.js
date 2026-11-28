@@ -122,6 +122,12 @@ export function createHarness({ seed = 1, start = Date.parse('2026-11-28T12:00:0
             return api.calls.slice(from);
         },
         setTime(ms) { clock = ms; },
+        /** Advances time in small steps, running delayed tasks as they fall due (including tasks they schedule). */
+        async runFor(ms, step = 100) {
+            const from = api.calls.length;
+            for (let elapsed = 0; elapsed < ms; elapsed += step) await this.runLater(step);
+            return api.calls.slice(from);
+        },
         user: userObj,
         lastMessage,
         command(user, name, { options = [], subcommand, group, resolved } = {}) {
@@ -186,3 +192,20 @@ export function allText(body = {}) {
 }
 
 export const findId = (body, prefix) => customIds(body.components).find((id) => id.startsWith(prefix));
+
+/** Finds a component (button, select, …) by custom_id anywhere in a payload. */
+export function findComponent(body, customId) {
+    let found = null;
+    const walk = (c) => {
+        if (!c || found) return;
+        if (c.custom_id === customId) {
+            found = c;
+            return;
+        }
+        (c.components ?? []).forEach(walk);
+        if (c.accessory) walk(c.accessory);
+        if (c.component) walk(c.component);
+    };
+    (body.components ?? []).forEach(walk);
+    return found;
+}

@@ -16,11 +16,25 @@ export class Progression {
         return this.game.catalog;
     }
 
-    addXp(userId, amount) {
-        const xp = Math.floor(amount);
-        if (!(xp > 0)) return;
+    /**
+     * Adds XP. Gameplay XP is `boosted` by the user's XP multiplier. Amounts per action are small (1-2), so the
+     * boosted value is rounded stochastically: 1.25x on 2 XP gives 3 XP half the time, keeping the average exact.
+     * @returns {number} the XP actually added
+     */
+    addXp(userId, amount, { boosted = false } = {}) {
         this.game.users.ensure(userId);
+        let xp = Math.floor(amount);
+        if (boosted && xp > 0) {
+            const factor = this.game.multipliers.xpFactor(userId);
+            if (factor !== 1) {
+                const scaled = amount * factor;
+                xp = Math.floor(scaled);
+                if (this.game.rng.float() < scaled - xp) xp += 1;
+            }
+        }
+        if (!(xp > 0)) return 0;
         this.db.run(`UPDATE users SET xp = MIN(xp + ?, ${MAX_XP}) WHERE id = ?`, xp, userId);
+        return xp;
     }
 
     /**
@@ -61,12 +75,12 @@ export class Progression {
         }
         if (level === from) return null;
         this.game.users.update(userId, { level, xp });
+        const titles = totals.titles.filter((t) => this.game.titles.unlock(userId, t));
         const granted = this.game.economy.grant(userId, {
             coins: totals.coins,
             gems: totals.gems,
             items: [...totals.items].map(([id, qty]) => ({ id, qty })),
-        }, { kind: 'level up' });
-        const titles = totals.titles.filter((t) => this.game.titles.unlock(userId, t));
+        }, { kind: 'level up', details: { context: [level - from === 1 ? `Level ${level}` : `Levels ${from + 1}-${level}`], title: titles.length ? titles : undefined } });
         const bankGain = this.game.economy.levelBankSpace(level, user.prestige) - this.game.economy.levelBankSpace(from, user.prestige);
         return { type: 'level', from, to: level, granted, titles, bankGain };
     }
@@ -84,7 +98,7 @@ export class Progression {
             if (done.has(a.id) || (stats[a.stat] ?? 0) < a.target) continue;
             const inserted = this.db.run('INSERT INTO achievements (user_id, achievement_id, completed_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', userId, a.id, this.game.now()).changes;
             if (!inserted) continue;
-            const granted = this.game.economy.grant(userId, a.rewards ?? {}, { kind: 'achievement' });
+            const granted = this.game.economy.grant(userId, a.rewards ?? {}, { kind: 'achievement', details: { context: [a.name] } });
             notices.push({ type: 'achievement', achievement: a, granted });
         }
         return notices;
@@ -215,8 +229,8 @@ export class Progression {
                  job_shifts_today = 0, job_success_today = 0, updated_at = ? WHERE id = ?`,
                 this.game.now(), userId,
             );
-            this.game.economy.log(userId, { kind: 'prestige', wallet: -user.wallet, bank: -user.bank });
-            const granted = this.game.economy.grant(userId, { items: [{ id: 'prestige_pack', qty: 1 }, { id: 'prestige_coin', qty: 1 }] }, { kind: 'prestige reward' });
+            this.game.economy.log(userId, { kind: 'prestige', wallet: -user.wallet, bank: -user.bank, details: { context: [`Prestige ${req.next}`] } });
+            const granted = this.game.economy.grant(userId, { items: [{ id: 'prestige_pack', qty: 1 }, { id: 'prestige_coin', qty: 1 }] }, { kind: 'prestige reward', details: { context: [`Prestige ${req.next}`] } });
             return { prestige: req.next, granted, lostCoins: user.wallet + user.bank };
         });
     }

@@ -43,7 +43,7 @@ export class Adventures {
             }
             this.game.inventory.remove(userId, 'adventure_ticket', adv.ticketCost);
             for (const id of gear) this.game.inventory.remove(userId, id, 1);
-            this.game.economy.log(userId, { kind: 'adventure start', items: [{ id: 'adventure_ticket', qty: -adv.ticketCost }, ...gear.map((id) => ({ id, qty: -1 }))] });
+            this.game.economy.log(userId, { kind: 'adventure start', items: [{ id: 'adventure_ticket', qty: -adv.ticketCost }, ...gear.map((id) => ({ id, qty: -1 }))], details: { context: [`${adv.emoji ? `${adv.emoji} ` : ''}${adv.name}`] } });
 
             // Nodes marked `final` (e.g. the exit) always close the run; the rest are drawn at random.
             const finals = adv.nodes.filter((n) => n.final);
@@ -166,11 +166,14 @@ export class Adventures {
             const adv = this.get(data.adventureId);
             const items = new Map(Object.entries(data.found));
             for (const g of data.gear) items.set(g, (items.get(g) ?? 0) + 1);
-            const granted = this.game.economy.grant(row.user_id, { coins: data.coins, items: [...items].map(([id, qty]) => ({ id, qty })) }, { kind: 'adventure' });
-            for (const t of data.titles) this.game.titles.unlock(row.user_id, t);
+            const titles = data.titles.filter((t) => this.game.titles.unlock(row.user_id, t));
+            const granted = this.game.economy.grant(row.user_id, { coins: data.coins, items: [...items].map(([id, qty]) => ({ id, qty })) }, {
+                kind: 'adventure',
+                details: { context: [`${adv.emoji ? `${adv.emoji} ` : ''}${adv.name}`], title: titles.length ? titles : undefined },
+            });
             if (reason !== 'expired') {
                 this.game.stats.inc(row.user_id, 'adventures_completed');
-                this.game.progression.addXp(row.user_id, this.catalog.settings.xp.profit * 3);
+                this.game.progression.addXp(row.user_id, this.catalog.settings.xp.profit * 3, { boosted: true });
                 this.game.cooldowns.set(row.user_id, 'adventure', this.game.cooldowns.durationFor(row.user_id, 'adventure'));
             }
             const visited = reason === 'expired' ? data.step + (data.phase === 'result' ? 1 : 0) : data.step;

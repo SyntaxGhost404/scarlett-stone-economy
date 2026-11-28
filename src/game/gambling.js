@@ -66,7 +66,7 @@ export class Gambling {
                 stats.inc(userId, 'slots_won', credited - bet);
             } else if (credited < bet) stats.inc(userId, 'slots_lost', bet - credited);
             if (payout.kind === 'triple' && payout.symbol.id === 'crown') stats.inc(userId, 'slots_jackpots');
-            this.game.progression.addXp(userId, credited > bet ? 2 : 1);
+            this.game.progression.addXp(userId, credited > bet ? 2 : 1, { boosted: true });
             return { ok: true, bet, grid, payout, winnings: credited, net: credited - bet, wallet: this.game.users.get(userId).wallet };
         });
     }
@@ -90,7 +90,7 @@ export class Gambling {
                 stats.inc(userId, 'snakeeyes_won', credited - bet);
             } else stats.inc(userId, 'snakeeyes_lost', bet - credited);
             if (ones === 2) stats.inc(userId, 'snakeeyes_doubles');
-            this.game.progression.addXp(userId, credited > bet ? 2 : 1);
+            this.game.progression.addXp(userId, credited > bet ? 2 : 1, { boosted: true });
             return { ok: true, bet, dice, multiplier, winnings: credited, net: credited - bet, wallet: this.game.users.get(userId).wallet };
         });
     }
@@ -115,16 +115,22 @@ export class Gambling {
             const truth = secret > hint ? 'higher' : secret < hint ? 'lower' : 'jackpot';
             const won = truth === guess;
             let reward = 0;
+            let bonus = 0;
+            let percent = 0;
             if (won) {
                 const base = guess === 'jackpot' ? this.game.rng.int(100_000, 150_000) : this.game.rng.int(1_000, 2_000);
-                reward = this.game.economy.credit(userId, this.game.multipliers.apply(userId, base).amount);
+                const m = this.game.multipliers.apply(userId, base);
+                reward = this.game.economy.credit(userId, m.amount);
+                bonus = Math.max(0, reward - base);
+                percent = m.percent;
                 this.game.economy.log(userId, { kind: 'high-low', wallet: reward });
                 this.game.stats.inc(userId, 'highlow_wins');
                 if (guess === 'jackpot') this.game.stats.inc(userId, 'highlow_jackpots');
             }
             this.game.stats.inc(userId, 'highlow_played');
-            this.game.progression.addXp(userId, won ? 2 : 1);
-            return { won, guess, truth, hint, secret, reward };
+            this.game.progression.addXp(userId, won ? 2 : 1, { boosted: true });
+            const remark = won ? null : this.game.rng.pick(this.game.catalog.highlow.lossRemarks);
+            return { won, guess, truth, hint, secret, reward, bonus, percent, remark };
         });
     }
 }

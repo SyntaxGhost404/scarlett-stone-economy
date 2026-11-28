@@ -179,4 +179,9 @@ export const migrations = [
         value TEXT NOT NULL
     ) STRICT, WITHOUT ROWID;
     `,
+
+    // v2 — context for the currency log: who/what an entry was about, effects, titles and XP it granted
+    `
+    ALTER TABLE ledger ADD COLUMN details TEXT NOT NULL DEFAULT '{}';
+    `,
 ];

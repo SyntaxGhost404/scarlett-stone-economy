@@ -102,8 +102,8 @@ Custom IDs use the format `namespace:action:arg:arg…`, are checked to be at mo
 
 **When to use Components V2 and when to use classic messages:**
 
-- **Components V2** is for rich, structured cards that people interact with: `/balance`, net worth, `/achievements`, `/badges list`, `/daily`, profile, inventory, shop, crafting, the currency log and the minigames. Sections and separators give the layout, and buttons and selects sit inside the card.
-- **Embeds** are used where they read better or the design asks for them. `/badges manage` uses one as specified. `/help`, `/compare` and `/item` use embeds because inline field grids suit quick reference, and DMs use them to stay small and compatible. CV2 messages cannot carry `content` or `embeds`, so each message is one kind or the other.
+- **Components V2** is for rich, structured cards that people interact with: `/balance`, net worth, `/achievements`, `/badges list`, `/daily`, `/multipliers`, profile, inventory, shop, crafting, the currency log, and the `/search`, `/crime`, `/postmemes`, `/highlow` and `/trivia` games. Sections and separators give the layout, and buttons and selects sit inside the card.
+- **Embeds** are used where they read better or the design asks for them. `/badges manage` uses one as specified, and `/slots` and `/snakeeyes` keep their original embed design (a coloured result, big reel rows and a bet footer). `/help`, `/compare` and `/item` use embeds because inline field grids suit quick reference, and DMs use them to stay small and compatible. CV2 messages cannot carry `content` or `embeds`, so each message is one kind or the other.
 - **Modals** handle typed input such as amounts, quantities and gift notes. They use Label components, which give space for descriptions, and radio and checkbox groups for small choices.
 - **Ephemeral** messages are used for confirmations, errors, "not your menu" and progression notices.
 
@@ -117,8 +117,8 @@ Custom IDs use the format `namespace:action:arg:arg…`, are checked to be at mo
 | `inventory`, `items` | Item counts, using and opening items, the shop and crafting |
 | `stats`, `progression`, `titles` | Counters, XP and levels, achievements, badges with upkeep, and titles |
 | `rewards`, `jobs`, `income`, `gambling`, `adventure`, `friends` | Daily, weekly and monthly rewards with streaks; jobs and shifts; earning commands; games of chance; adventures; friends and gifts |
-| `cooldowns`, `effects`, `sessions`, `multipliers` | Persistent cooldowns, timed effects (premium, boosts), session state for multi-step interactions and coin multipliers |
-| `time`, `rng`, `amount`, `duration` | Calendar math in `ECONOMY_TIMEZONE`, injectable randomness, and the amount and duration parsers |
+| `cooldowns`, `effects`, `sessions`, `multipliers` | Persistent cooldowns, timed effects (premium, boosts), session state for multi-step interactions, and the coin, XP and luck multipliers |
+| `time`, `rng`, `amount`, `duration`, `search` | Calendar math in `ECONOMY_TIMEZONE`, injectable randomness, the amount and duration parsers, and fuzzy name matching |
 
 ### Invariants and how they are enforced
 
@@ -137,6 +137,14 @@ Custom IDs use the format `namespace:action:arg:arg…`, are checked to be at mo
 ### Progression
 
 After every handled interaction, the router's `after` hook runs `progression.evaluate(userId)`. That call levels the user up, completes achievements (each exactly once, enforced by the primary key), awards badge tiers, and **removes** upkeep badges whose requirement is no longer met, clearing the leaderboard badge when needed. All notices from one interaction are sent as **one** ephemeral Components V2 follow-up instead of DMs.
+
+### Multipliers
+
+`multipliers.js` computes three kinds of bonus from the same kinds of sources (Premium, prestige, timed effects, passive collectables, jobs, badges and levels):
+
+- **Coins**: percentages that add up, applied to every earning command's coin reward.
+- **XP**: factors that multiply, applied to gameplay XP. A command grants only 1–2 XP, so the boosted amount is rounded stochastically: 1.25x on 2 XP gives 3 XP half the time, which keeps the average exact.
+- **Luck**: percentages that add up and scale success, rare-find and drop chances, never above `settings.luck.maxChance`. With no luck the odds are exactly the base odds.
 
 ### Randomness
 
@@ -171,7 +179,7 @@ Every task here is idempotent and guarded against overlapping runs:
 | `/postmemes` crashed (missing import) | Every command is exercised by the test suite |
 | Adventures could lose tickets or duplicate loot | Compare-and-swap steps, plus finalization on expiry |
 | The amount parser accepted `Infinity` | A strict parser with explicit errors and caps |
-| Slots edited the message five times per spin | One response per spin |
+| Slots paid out only after five rapid edits per spin | The round is settled before the first frame. The animation is three edits spaced to stay inside the per-message rate limit |
 | The bot requested the privileged MESSAGE_CONTENT intent | Intents `0` |
 | Job firing depended on a 06:00 cron run | Lazy settlement |
 | Work stars were never awarded, and the friend re-add cooldown was missing | Both implemented |

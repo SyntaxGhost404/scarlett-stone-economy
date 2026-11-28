@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHarness, allText, customIds, findId, OWNER_ID } from './helpers/harness.js';
+import { createHarness, allText, customIds, findComponent, findId, OWNER_ID } from './helpers/harness.js';
 
 const EPHEMERAL = 1 << 6;
 const msgOf = (call) => (call.kind === 'callback' ? call.body.data : call.body);
@@ -13,24 +13,36 @@ function setup(seed = 7) {
     return { h, u, v };
 }
 
-test('income commands: beg, dig/fish/hunt tools, crime minimum, cooldowns', async () => {
+test('income commands: beg, dig/fish/hunt layouts, crime minimum, cooldowns', async () => {
     const { h, u, v } = setup();
     const beg = await h.command(u, 'beg');
     assert.equal(beg.calls[0].body.type, 4);
+    assert.match(textOf(beg.calls[0]), /^### [^\n]+\n[^\n]+\n-# [^\n]+$/, 'donor heading, line, footer');
     const cd = await h.command(u, 'beg');
     assert.equal(cd.calls[0].body.data.flags & EPHEMERAL, EPHEMERAL);
     assert.match(textOf(cd.calls[0]), /again <t:\d+:R>/);
 
     const noTool = await h.command(u, 'dig');
     assert.match(textOf(noTool.calls[0]), /need a \*\*Shovel\*\*/);
-    h.game.inventory.add(u.id, 'shovel', 1);
-    h.game.inventory.add(u.id, 'fishing_pole', 1);
-    h.game.inventory.add(u.id, 'golden_bow', 1);
-    for (const kind of ['dig', 'fish', 'hunt']) {
-        const r = await h.command(u, kind);
-        assert.equal(r.calls[0].body.type, 4, kind);
-        assert.match(textOf(r.calls[0]), /went (digging|fishing|hunting)/);
+    for (const tool of ['golden_shovel', 'golden_pole', 'golden_bow']) h.game.inventory.add(u.id, tool, 1);
+    let sawCoins = false;
+    let sawTokens = false;
+    for (let i = 0; i < 30; i++) {
+        h.advance(60_000);
+        for (const kind of ['dig', 'fish', 'hunt']) {
+            const r = await h.command(u, kind);
+            assert.equal(r.calls[0].body.type, 4, kind);
+            const parts = msgOf(r.calls[0]).components[0].components;
+            const body = parts[0].content;
+            if (body.includes('⏣')) {
+                sawCoins = true;
+                assert.equal(parts[1].type, 14, 'a divider separates the result from the footer');
+                assert.match(textOf(r.calls[0]), /-# Multi Bonus: \+\d+%/);
+            }
+            if (kind === 'fish' && /-# \+\d+ 🎫 Fish Tokens/.test(textOf(r.calls[0]))) sawTokens = true;
+        }
     }
+    assert.ok(sawCoins && sawTokens);
     assert.equal(h.game.inventory.count(u.id, 'golden_bow'), 1, 'golden tools never break');
 
     const broke = await h.command(v, 'crime');
@@ -38,42 +50,69 @@ test('income commands: beg, dig/fish/hunt tools, crime minimum, cooldowns', asyn
     h.assertClean();
 });
 
-test('/search and /crime: pick once, double click is rejected, timeout edits the message', async () => {
+test('/search and /crime: pick once, outcome-coloured disabled buttons, timeout closes the prompt', async () => {
     const { h, u, v } = setup();
     const start = await h.command(u, 'search');
     const body = msgOf(start.calls[0]);
+    assert.match(allText(body), new RegExp(`^### <@${u.id}>, where do you want to search\\?\\n-# Pick a spot below to start searching it!`));
     const picks = customIds(body.components).filter((id) => id.startsWith('search:pick:'));
     assert.equal(picks.length, 3);
-    const stranger = await h.click(v, picks[0]);
+    const stranger = await h.click(v, picks[0], body);
     assert.match(textOf(stranger.calls[0]), /belongs to/);
-    const pick = await h.click(u, picks[1]);
+    const pick = await h.click(u, picks[1], body);
     assert.equal(pick.calls[0].body.type, 7);
-    const again = await h.click(u, picks[2]);
+    const result = msgOf(pick.calls[0]);
+    assert.match(allText(result), new RegExp(`^### <@${u.id}> searched (the|your) `));
+    assert.match(allText(result), /\n-# Multi Bonus: \+\d+%/);
+    const styles = picks.map((id) => findComponent(result, id));
+    assert.ok(styles.every((b) => b.disabled), 'every option is disabled after the pick');
+    assert.ok([3, 4].includes(styles[1].style), 'the picked spot is green or red');
+    assert.ok(styles[0].style === 2 && styles[2].style === 2);
+    const again = await h.click(u, picks[2], body);
     assert.equal(again.calls[0].body.type, 4);
     assert.match(textOf(again.calls[0]), /expired/);
     assert.equal((await h.runLater(31_000)).length, 0, 'no timeout edit once answered');
 
     h.game.economy.credit(u.id, 5_000);
-    await h.command(u, 'crime');
+    const crime = await h.command(u, 'crime');
+    assert.match(textOf(crime.calls[0]), new RegExp(`^### <@${u.id}>, which crime do you want to commit\\?`));
     const late = await h.runLater(31_000);
     assert.equal(late.length, 1);
-    assert.match(allText(late[0].body), /cold feet/);
+    assert.match(allText(late[0].body), /nerves|hesitated/);
+    assert.ok(customIds(late[0].body.components).every((id) => findComponent(late[0].body, id).disabled));
     h.assertClean();
 });
 
-test('/postmemes shows a radio-group modal and posts on submit', async () => {
+test('/postmemes: platform and meme type menus, one post per prompt, unanswered prompts close', async () => {
     const { h, u } = setup();
     const missing = await h.command(u, 'postmemes');
     assert.match(textOf(missing.calls[0]), /Laptop/);
-    h.game.inventory.add(u.id, 'laptop', 1);
+    h.game.inventory.add(u.id, 'laptop', 5);
     const open = await h.command(u, 'postmemes');
-    assert.equal(open.calls[0].body.type, 9);
-    const modal = open.calls[0].body.data;
-    assert.deepEqual(modal.components.map((c) => c.type), [10, 18, 18]);
-    assert.equal(modal.components[1].component.type, 21, 'radio group');
-    const post = await h.radio(u, modal.custom_id, { platform: 'forum', style: 'fresh' });
-    assert.equal(post.calls[0].body.type, 4);
-    assert.match(textOf(post.calls[0]), /meme post/);
+    assert.equal(open.calls[0].body.type, 4);
+    let msg = msgOf(open.calls[0]);
+    assert.match(allText(msg), new RegExp(`^### <@${u.id}>, pick a platform and a meme type!`));
+    assert.equal(findComponent(msg, findId(msg, 'pm:post:')).disabled, true, 'Post waits for both choices');
+    msg = msgOf((await h.select(u, findId(msg, 'pm:plat:'), ['forum'], msg)).calls[0]);
+    assert.equal(findComponent(msg, findId(msg, 'pm:plat:')).options.find((o) => o.value === 'forum').default, true);
+    msg = msgOf((await h.select(u, findId(msg, 'pm:style:'), ['fresh'], msg)).calls[0]);
+    const postId = findId(msg, 'pm:post:');
+    assert.match(postId, /:forum:fresh$/);
+    assert.ok(!findComponent(msg, postId).disabled, 'Post is enabled once both are chosen');
+    const posted = await h.click(u, postId, msg);
+    assert.equal(posted.calls[0].body.type, 7);
+    const result = msgOf(posted.calls[0]);
+    assert.match(allText(result), /^### .*Meme Forum|^### .*Fresh OC/);
+    assert.ok(customIds(result.components).every((id) => findComponent(result, id).disabled));
+    const again = await h.click(u, postId, msg);
+    assert.match(textOf(again.calls[0]), /expired/);
+
+    h.advance(10 * 60_000);
+    await h.command(u, 'postmemes');
+    const late = await h.runLater(61_000);
+    assert.equal(late.length, 1, 'only the unanswered prompt is edited');
+    assert.match(allText(late[0].body), /no meme got posted|moment passed/);
+    assert.ok(customIds(late[0].body.components).every((id) => findComponent(late[0].body, id).disabled));
     h.assertClean();
 });
 
@@ -93,40 +132,67 @@ test('/trivia and /highlow: answers settle once; timeouts reveal the answer', as
     assert.match(allText(timeout[0].body), /Time's up/);
 
     const hl = await h.command(u, 'highlow');
+    assert.match(textOf(hl.calls[0]), new RegExp(`^### <@${u.id}>'s high-low game\nI'm thinking of a secret number`));
     const guess = findId(msgOf(hl.calls[0]), 'hl:guess:');
     const g = await h.click(u, guess);
+    assert.match(textOf(g.calls[0]), new RegExp(`^### <@${u.id}>'s (winning|losing) high-low game`));
     assert.match(textOf(g.calls[0]), /secret number was/);
+    h.advance(60_000);
+    await h.command(u, 'highlow');
+    const expired = await h.runLater(31_000);
+    assert.match(allText(expired[0].body), new RegExp(`### <@${u.id}>'s expired high-low game\nTime's up!`));
     h.assertClean();
 });
 
-test('/slots and /snakeeyes: rolling frame, settled result, spin again, change bet modal, payouts', async () => {
+test('/slots and /snakeeyes: the reel layout, animated frames, settled result, spin again, change bet, payouts', async () => {
     const { h, u } = setup();
     h.game.economy.credit(u.id, 1_000_000);
     const bad = await h.command(u, 'slots', { options: [{ type: 3, name: 'bet', value: '5' }] });
     assert.match(textOf(bad.calls[0]), /minimum bet/);
     const spin = await h.command(u, 'slots', { options: [{ type: 3, name: 'bet', value: '1000' }] });
-    assert.match(textOf(spin.calls[0]), /Spinning/);
-    const result = await h.runLater(2_000);
-    assert.match(allText(result[0].body), /You (won|lost|got)/);
+    assert.equal(spin.calls[0].body.type, 4);
+    const firstMsg = msgOf(spin.calls[0]);
+    const first = firstMsg.embeds[0];
+    assert.equal(first.title, "Moin's Slot Machine");
+    assert.match(first.description, /^Pocket: \*\*⏣ [\d,]+\*\*\nWinnings: \*\*⏣ 0\*\*\n-# Net: \*\*⏣ 0\*\*/);
+    assert.equal(first.description.split('\n').filter((l) => l.startsWith('## ')).length, 3, 'three reel rows');
+    assert.match(first.description, /\n## ▶️ \*\*\[\*\* .+ \*\*\]\*\*\n/, 'the middle row is the payline');
+    assert.equal(first.footer.text, 'Bet: ⏣ 1,000 | Min: ⏣ 100 | Max: ⏣ 250,000');
+    assert.ok(customIds(firstMsg.components).every((id) => findComponent(firstMsg, id).disabled), 'buttons wait for the result');
+
+    const frames = await h.runFor(2_000);
+    assert.equal(frames.length, 3, 'two more spinning frames, then the result');
+    const final = frames.at(-1).body;
+    assert.notEqual(final.embeds[0].color, first.color, 'the result is green or red');
+    assert.match(final.embeds[0].description, new RegExp(`^Pocket: \\*\\*⏣ ${h.game.users.get(u.id).wallet.toLocaleString('en-US')}\\*\\*`));
+    assert.ok(customIds(final.components).every((id) => !findComponent(final, id).disabled));
     assert.equal(h.game.stats.counters(u.id).slots_played, 1);
 
     h.advance(5_000);
-    const again = await h.click(u, findId(h.lastMessage(), 'slots:again:'));
+    const again = await h.click(u, findId(final, 'sl:again:'), final);
     assert.equal(again.calls[0].body.type, 7);
-    await h.runLater(2_000);
+    await h.runFor(2_000);
     const machine = h.lastMessage();
-    const pay = await h.click(u, findId(machine, 'slots:pay:'), machine);
-    assert.match(textOf(pay.calls[0]), /Slot payouts/);
+    const pay = await h.click(u, findId(machine, 'sl:pay:'), machine);
+    assert.equal(msgOf(pay.calls[0]).embeds[0].title, 'Slot Machine Payouts');
     assert.equal(msgOf(pay.calls[0]).flags & EPHEMERAL, EPHEMERAL);
-    const change = await h.click(u, findId(machine, 'slots:bet:'), machine);
+    const change = await h.click(u, findId(machine, 'sl:bet:'), machine);
     assert.equal(change.calls[0].body.type, 9);
     h.advance(5_000);
     const sub = await h.submit(u, change.calls[0].body.data.custom_id, { bet: '2k' }, machine);
     assert.equal(sub.calls[0].body.type, 7);
+    assert.match(msgOf(sub.calls[0]).embeds[0].footer.text, /^Bet: ⏣ 2,000 \|/);
+    await h.runFor(2_000);
+    assert.equal(h.game.stats.counters(u.id).slots_played, 3);
 
     const se = await h.command(u, 'snakeeyes', { options: [{ type: 3, name: 'bet', value: '5000' }] });
-    assert.match(textOf(se.calls[0]), /Rolling/);
-    assert.match(allText((await h.runLater(2_000))[0].body), /Wallet/);
+    const rolling = msgOf(se.calls[0]).embeds[0];
+    assert.equal(rolling.title, "Moin's Snake Eyes Game");
+    assert.match(rolling.description, /\nWinnings: \*\*Rolling\.\.\.\*\*\n/);
+    assert.equal(rolling.footer.text, 'Bet: ⏣ 5,000 | Payouts: 1 eye (2x) 2 eyes (15x)');
+    const rolled = await h.runFor(2_000);
+    assert.equal(rolled.length, 1);
+    assert.match(rolled[0].body.embeds[0].description, /\nWinnings: \*\*⏣ \+?-?[\d,]+\*\*\n/);
     h.assertClean();
 });
 
@@ -163,7 +229,8 @@ test('items: inventory filter, item embed, use (lootbox/bank note/effect/xp/prem
     for (const [id, qty] of [['normie_box', 2], ['bank_note', 1], ['lucky_clover', 1], ['apple', 3], ['premium_pass', 1], ['shovel', 1]]) h.game.inventory.add(u.id, id, qty);
 
     const inv = await h.command(u, 'inventory');
-    assert.match(textOf(inv.calls[0]), /Moin's Inventory/);
+    assert.match(textOf(inv.calls[0]), /### <@100000000000000001>'s Inventory\n-# Total Value: [\d,]+\n-# Page Value: [\d,]+/);
+    assert.match(textOf(inv.calls[0]), /\*\*📦 Normie Box\*\* ─ 2\n└ Loot Box/);
     const filtered = await h.select(u, findId(msgOf(inv.calls[0]), 'inv:cat:'), ['tool']);
     assert.match(textOf(filtered.calls[0]), /Shovel/);
     assert.doesNotMatch(textOf(filtered.calls[0]), /Apple/);
@@ -292,13 +359,26 @@ test('title, multipliers, currencylog, help and premium', async () => {
 
     h.game.users.update(u.id, { level: 20 });
     const multi = await h.command(u, 'multipliers');
-    assert.match(textOf(multi.calls[0]), /Level Rewards/);
+    const mm = msgOf(multi.calls[0]);
+    assert.match(textOf(multi.calls[0]), /^### Your Coin Multipliers\nTotal: \*\*\+\d+%\*\*/);
+    assert.match(textOf(multi.calls[0]), /` \+\d+% ` Level Rewards/);
+    h.game.effects.grantPremium(u.id, 3_600_000);
+    const xp = await h.select(u, findId(mm, 'mult:kind:'), ['xp'], mm);
+    assert.match(textOf(xp.calls[0]), /^### Your XP Multipliers\nTotal: \*\*1\.25x\*\*/);
+    assert.match(textOf(xp.calls[0]), /` 1\.25x ` Premium \(expires <t:\d+:R>\)/);
+    const luck = await h.select(u, findId(mm, 'mult:kind:'), ['luck'], mm);
+    assert.match(textOf(luck.calls[0]), /^### Your Luck Multipliers\nTotal: \*\*\+10%\*\*/);
+    h.game.effects.revokePremium(u.id);
 
     for (let i = 0; i < 8; i++) h.game.economy.grant(u.id, { coins: 10 + i }, { kind: `test ${i}` });
     const log = await h.command(u, 'currencylog');
-    assert.equal(msgOf(log.calls[0]).flags & EPHEMERAL, EPHEMERAL);
-    const page2 = await h.click(u, findId(msgOf(log.calls[0]), `log:page:${u.id}:1`));
+    const lm = msgOf(log.calls[0]);
+    assert.equal(lm.flags & EPHEMERAL, EPHEMERAL);
+    assert.match(textOf(log.calls[0]), /^### Currency Log\n\*\*Test 7\*\*\n├ <t:\d+:R>\n└ ⏣ 17 in pocket/);
+    const page2 = await h.click(u, findId(lm, `log:page:${u.id}:all:1`), lm);
     assert.match(textOf(page2.calls[0]), /Page 2 of 2/);
+    const filtered = await h.select(u, findId(lm, 'log:filter:'), ['items'], lm);
+    assert.match(textOf(filtered.calls[0]), /No transactions match this filter/);
 
     const help = await h.command(u, 'help');
     assert.match(msgOf(help.calls[0]).embeds[0].description, /`\/balance`/);

@@ -20,6 +20,20 @@ export const CATEGORIES = {
     junk: 'Junk',
 };
 
+/** Singular category names, shown under each inventory entry. */
+export const CATEGORY_SINGULAR = {
+    tool: 'Tool',
+    gear: 'Adventure Gear',
+    material: 'Material',
+    consumable: 'Consumable',
+    lootbox: 'Loot Box',
+    collectable: 'Collectable',
+    animal: 'Animal',
+    fish: 'Sea Life',
+    bug: 'Critter',
+    junk: 'Junk',
+};
+
 export const RARITIES = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
 
 export const items = [
@@ -41,14 +55,15 @@ export const items = [
 
     // ── Consumables ──────────────────────────────────────────────────────────
     { id: 'bank_note', name: 'Bank Note', emoji: '💵', emojiName: 'BankNote', category: 'consumable', rarity: 'rare', value: 50_000, description: 'A signed note from the bank manager. Use it to permanently expand your bank space.', use: { type: 'bankSpace', min: 50_000, max: 75_000 } },
-    { id: 'lucky_clover', name: 'Lucky Clover', emoji: '🍀', emojiName: 'LuckyClover', category: 'consumable', rarity: 'epic', value: 10_000, description: 'Four leaves, zero bad luck. Boosts coin rewards by 10% for 30 minutes.', use: { type: 'effect', effect: 'lucky', duration: 30 * min } },
+    { id: 'lucky_clover', name: 'Lucky Clover', emoji: '🍀', emojiName: 'LuckyClover', category: 'consumable', rarity: 'epic', value: 10_000, description: 'Four leaves, zero bad luck. +10% coin rewards and +15% luck for 30 minutes.', use: { type: 'effect', effect: 'lucky', duration: 30 * min } },
+    { id: 'midnight_oil', name: 'Midnight Oil', emoji: '🪔', emojiName: 'MidnightOil', category: 'consumable', rarity: 'rare', value: 7_500, description: 'Burn it while you grind. Multiplies the XP you earn by 1.5x for 30 minutes.', use: { type: 'effect', effect: 'studious', duration: 30 * min } },
     { id: 'energy_drink', name: 'Energy Drink', emoji: '🥤', emojiName: 'EnergyDrink', category: 'consumable', rarity: 'uncommon', value: 2_500, description: 'Questionable ingredients, unquestionable results. Cuts command cooldowns by 25% for 15 minutes.', use: { type: 'effect', effect: 'energized', duration: 15 * min } },
     { id: 'liquid_courage', name: 'Liquid Courage', emoji: '🧃', emojiName: 'LiquidCourage', category: 'consumable', rarity: 'uncommon', value: 1_500, description: 'A juice box of pure confidence. Raises `/crime` success by 15% for 10 minutes.', use: { type: 'effect', effect: 'courage', duration: 10 * min } },
     { id: 'apple', name: 'Apple', emoji: '🍎', emojiName: 'Apple', category: 'consumable', rarity: 'common', value: 50, description: 'Crunchy and wholesome. Eat it for a little experience.', use: { type: 'xp', amount: 2 } },
     { id: 'cookie', name: 'Cookie', emoji: '🍪', emojiName: 'Cookie', category: 'consumable', rarity: 'common', value: 25, description: 'Still warm. Eat it for a pinch of experience.', use: { type: 'xp', amount: 1 } },
     { id: 'candy', name: 'Candy', emoji: '🍬', emojiName: 'Candy', category: 'consumable', rarity: 'common', value: 40, description: 'A sugar rush in a wrapper.', use: { type: 'xp', amount: 1 } },
     { id: 'pizza', name: 'Pizza', emoji: '🍕', emojiName: 'Pizza', category: 'consumable', rarity: 'uncommon', value: 200, description: 'A whole pie, just for you. Grants a chunk of experience.', use: { type: 'xp', amount: 5 } },
-    { id: 'premium_pass', name: 'Premium Pass', emoji: '🎫', emojiName: 'PremiumPass', category: 'consumable', rarity: 'legendary', value: 0, sellable: false, description: 'Use it for 1 day of Premium: shorter cooldowns and a +50% coin multiplier.', use: { type: 'premium', duration: day } },
+    { id: 'premium_pass', name: 'Premium Pass', emoji: '🎫', emojiName: 'PremiumPass', category: 'consumable', rarity: 'legendary', value: 0, sellable: false, description: 'Use it for 1 day of Premium: shorter cooldowns, +50% coins, 1.25x XP and +10% luck.', use: { type: 'premium', duration: day } },
     { id: 'adventure_ticket', name: 'Adventure Ticket', emoji: '🎟️', emojiName: 'AdventureTicket', category: 'consumable', rarity: 'uncommon', value: 5_000, description: 'Your boarding pass for `/adventure`.' },
 
     // ── Adventure gear ───────────────────────────────────────────────────────
@@ -71,13 +86,13 @@ export const items = [
     { id: 'ancient_coin', name: 'Ancient Coin', emoji: '🪙', emojiName: 'AncientCoin', category: 'collectable', rarity: 'legendary', value: 75_000, description: 'Minted by a forgotten kingdom. Collectors pay handsomely.' },
     { id: 'fossil', name: 'Fossil', emoji: '🦴', emojiName: 'Fossil', category: 'collectable', rarity: 'rare', value: 10_000, description: 'Millions of years old and still looks better than your profile picture.' },
     { id: 'diamond', name: 'Diamond', emoji: '💎', emojiName: 'Diamond', category: 'collectable', rarity: 'legendary', value: 200_000, description: 'Flawless, brilliant and extremely pocketable.' },
-    { id: 'golden_toad', name: 'Golden Toad', emoji: '🐸', emojiName: 'GoldenToad', category: 'collectable', rarity: 'epic', value: 50_000, description: 'A tiny toad statue made of solid gold. It winks at you sometimes.' },
+    { id: 'golden_toad', name: 'Golden Toad', emoji: '🐸', emojiName: 'GoldenToad', category: 'collectable', rarity: 'epic', value: 50_000, description: 'A tiny toad statue made of solid gold. It winks at you sometimes. While you own one: +5% luck.', passive: { luck: 5 } },
     { id: 'engagement_ring', name: 'Engagement Ring', emoji: '💍', emojiName: 'EngagementRing', category: 'collectable', rarity: 'epic', value: 15_000, description: 'Someone dropped this. Someone is having a very bad day.' },
     { id: 'sushi_platter', name: 'Sushi Platter', emoji: '🍣', emojiName: 'SushiPlatter', category: 'collectable', rarity: 'rare', value: 15_000, description: 'A crafted masterpiece of fresh catches. Too pretty to eat.' },
-    { id: 'pumpkin_pet', name: 'Pumpkin Pet', emoji: '🎃', emojiName: 'PumpkinPet', category: 'collectable', rarity: 'legendary', value: 75_000, description: 'A grinning pumpkin that follows you around. Found on adventures.' },
-    { id: 'slime_pet', name: 'Slime Pet', emoji: '🟢', emojiName: 'SlimePet', category: 'collectable', rarity: 'legendary', value: 100_000, description: 'Squishy, loyal and only slightly corrosive.' },
-    { id: 'stardust_jar', name: 'Jar of Stardust', emoji: '🫙', emojiName: 'StardustJar', category: 'collectable', rarity: 'mythic', value: 500_000, description: 'Swirling light caught in glass. Worth a fortune.' },
-    { id: 'royal_crown', name: 'Royal Crown', emoji: '👑', emojiName: 'RoyalCrown', category: 'collectable', rarity: 'mythic', value: 1_000_000, description: 'Heavy is the head that wears it. Heavier is the wallet that sells it.' },
+    { id: 'pumpkin_pet', name: 'Pumpkin Pet', emoji: '🎃', emojiName: 'PumpkinPet', category: 'collectable', rarity: 'legendary', value: 75_000, description: 'A grinning pumpkin that follows you around. Found on adventures. While you own one: +3% luck.', passive: { luck: 3 } },
+    { id: 'slime_pet', name: 'Slime Pet', emoji: '🟢', emojiName: 'SlimePet', category: 'collectable', rarity: 'legendary', value: 100_000, description: 'Squishy, loyal and only slightly corrosive. While you own one: 1.05x XP.', passive: { xp: 1.05 } },
+    { id: 'stardust_jar', name: 'Jar of Stardust', emoji: '🫙', emojiName: 'StardustJar', category: 'collectable', rarity: 'mythic', value: 500_000, description: 'Swirling light caught in glass. Worth a fortune. While you own one: 1.1x XP.', passive: { xp: 1.1 } },
+    { id: 'royal_crown', name: 'Royal Crown', emoji: '👑', emojiName: 'RoyalCrown', category: 'collectable', rarity: 'mythic', value: 1_000_000, description: 'Heavy is the head that wears it. Heavier is the wallet that sells it. While you own one: +10% coins.', passive: { coins: 10 } },
     { id: 'prestige_coin', name: 'Prestige Coin', emoji: '🏅', emojiName: 'PrestigeCoin', category: 'collectable', rarity: 'legendary', value: 0, sellable: false, description: 'A keepsake minted for every prestige. Priceless, so it cannot be sold.' },
 
     // ── Animals (/hunt) ──────────────────────────────────────────────────────

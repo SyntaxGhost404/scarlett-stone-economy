@@ -8,6 +8,7 @@ import { coins, duration, fmt, ts } from '../ui/format.js';
 import { successMessage } from '../ui/messages.js';
 import { currencyLabel, itemLabel } from '../ui/views.js';
 import { Colors } from '../ui/theme.js';
+import { itemChoices } from './choices.js';
 
 // Admin commands are registered only in ADMIN_GUILD_ID (hidden from non-admins via default_member_permissions "0")
 // AND gated at runtime to the application owner / team / OWNER_IDS. Server administrators are not bot admins.
@@ -42,8 +43,7 @@ const currencyOpt = opt.string('currency', 'Currency', { required: true, choices
 const levelOpt = opt.integer('amount', 'How many levels', { required: true, min_value: 1, max_value: 1000 });
 
 async function itemAutocomplete(ctx) {
-    const q = ctx.focused.value.toLowerCase();
-    await ctx.autocomplete(ctx.app.game.catalog.items.filter((i) => i.name.toLowerCase().includes(q) || i.id.includes(q)).slice(0, 25).map((i) => ({ name: i.name, value: i.id })));
+    await ctx.autocomplete(itemChoices(ctx.app.game.catalog.items, ctx.focused.value));
 }
 
 export const grant = {

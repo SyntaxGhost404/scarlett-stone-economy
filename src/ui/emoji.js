@@ -62,6 +62,8 @@ export const UI = {
     timer: ['Timer', '⏰'],
     gift: ['Gift', '🎁'],
     warning: ['Warning', '⚠️'],
+    blank: ['EmptySpace', '⬛'],
+    payline: ['DoubleArrowRight', '▶️'],
 };
 
 export class EmojiRegistry {

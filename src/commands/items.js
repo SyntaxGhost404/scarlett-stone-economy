@@ -3,53 +3,44 @@ import { cid, intArg } from '../framework/customId.js';
 import { UserError } from '../errors.js';
 import { classic, container, label, modal, row, separator, stringSelect, text, textInput, v2 } from '../ui/components.js';
 import { emojis } from '../ui/emoji.js';
-import { coins, fmt, possessive, safeName, ts, tree, truncate } from '../ui/format.js';
+import { coins, fmt, ts, tree, truncate } from '../ui/format.js';
 import { errorMessage, notYourMenu, successMessage } from '../ui/messages.js';
 import { currencyLabel, itemLabel, pagerRow, paginate, rewardLines } from '../ui/views.js';
 import { Colors } from '../ui/theme.js';
-import { CATEGORIES } from '../game/data/items.js';
+import { CATEGORIES, CATEGORY_SINGULAR } from '../game/data/items.js';
+import { itemChoices, ownedItemChoices } from './choices.js';
 
 const EFFECT_NAMES = { lucky: 'Lucky Clover (+10% coins)', energized: 'Energized (-25% cooldowns)', courage: 'Liquid Courage (+15% crime success)' };
 
-// ── Autocomplete helpers ────────────────────────────────────────────────────
-
-function matchItems(items, query) {
-    const q = query.toLowerCase();
-    return items.filter((i) => i.name.toLowerCase().includes(q) || i.id.includes(q)).slice(0, 25);
-}
-
-function ownedChoices(game, userId, query, filter = () => true) {
-    const owned = game.inventory.list(userId).filter((e) => filter(e.item));
-    return owned
-        .filter((e) => e.item.name.toLowerCase().includes(query.toLowerCase()))
-        .slice(0, 25)
-        .map((e) => ({ name: `${e.item.name} (${e.quantity.toLocaleString('en-US')} owned)`, value: e.item.id }));
-}
-
 // ── /inventory ──────────────────────────────────────────────────────────────
 
-function inventoryView(app, { ownerId, targetId, name, category = 'all', page = 0 }) {
+const INVENTORY_PER_PAGE = 8;
+
+function inventoryView(app, { ownerId, targetId, category = 'all', page = 0 }) {
     const { game } = app;
     const list = game.inventory.list(targetId);
     const categories = [...new Set(list.map((e) => e.item.category))];
     const filtered = list.filter((e) => category === 'all' || e.item.category === category);
-    const entries = filtered.map((e) => `${emojis.of(e.item)} **${e.item.name}** ─ ${fmt(e.quantity)}\n-# ${CATEGORIES[e.item.category]} · worth ${coins(e.item.value * e.quantity)}`);
-    const pages = paginate(entries, { perPage: 8, budget: 3200 });
-    const current = Math.min(Math.max(0, page), pages.length - 1);
-    const totals = game.inventory.totals(targetId);
-    const worth = game.users.get(targetId).inv_value;
+    const pageCount = Math.max(1, Math.ceil(filtered.length / INVENTORY_PER_PAGE));
+    const current = Math.min(Math.max(0, page), pageCount - 1);
+    const shown = filtered.slice(current * INVENTORY_PER_PAGE, (current + 1) * INVENTORY_PER_PAGE);
+    const pageValue = shown.reduce((sum, e) => sum + e.item.value * e.quantity, 0);
+    const entries = shown.map((e) => `**${emojis.of(e.item)} ${e.item.name}** ─ ${fmt(e.quantity)}\n${emojis.ui('reply')} ${CATEGORY_SINGULAR[e.item.category]}`);
+    const empty = category === 'all'
+        ? '-# Nothing here yet. Earn items with `/dig`, `/fish`, `/hunt` and `/search`, or buy them in `/shop`.'
+        : '-# No items in this category.';
     const parts = [
-        text(`### ${possessive(safeName(name))} Inventory\n-# ${fmt(totals.unique_items)} unique · ${fmt(totals.total)} total · worth ${coins(worth)}`),
+        text(`### <@${targetId}>'s Inventory\n-# Total Value: ${fmt(game.users.get(targetId).inv_value)}\n-# Page Value: ${fmt(pageValue)}`),
         separator(),
-        text(pages[current].length ? pages[current].join('\n') : '-# Nothing here yet. Earn items with `/dig`, `/fish`, `/hunt`, `/search` or buy them in `/shop`.'),
+        text(entries.length ? entries.join('\n') : empty),
         separator(),
-        text(`-# Page ${current + 1} of ${pages.length}`),
+        text(`-# Page ${fmt(current + 1)} of ${fmt(pageCount)}`),
     ];
-    if (categories.length > 1) {
+    if (categories.length) {
         parts.push(row(stringSelect({
             id: cid('inv', 'cat', ownerId, targetId),
             placeholder: 'Filter by category',
-            options: [{ label: 'All items', value: 'all', default: category === 'all' }, ...categories.map((c) => ({ label: CATEGORIES[c], value: c, default: c === category }))],
+            options: [{ label: 'All Items', value: 'all', default: category === 'all' }, ...categories.map((c) => ({ label: CATEGORIES[c], value: c, default: c === category }))],
         })));
     }
     parts.push(pagerRow({
@@ -57,7 +48,7 @@ function inventoryView(app, { ownerId, targetId, name, category = 'all', page = 
         refresh: cid('inv', 'page', ownerId, targetId, category, current, 'r'),
         next: cid('inv', 'page', ownerId, targetId, category, current + 1, 'n'),
         page: current,
-        pages: pages.length,
+        pages: pageCount,
     }));
     return v2([container(parts, { accent: Colors.info })]);
 }
@@ -70,19 +61,18 @@ export const inventory = {
         const target = ctx.optionUser('user') ?? { ...ctx.user, displayName: ctx.displayName };
         if (target.bot) throw new UserError('Bots don\'t carry items.');
         if (target.id !== ctx.userId) ctx.app.game.users.ensure(target.id, { username: target.username, displayName: target.displayName, avatar: target.avatar ?? null });
-        await ctx.reply(inventoryView(ctx.app, { ownerId: ctx.userId, targetId: target.id, name: target.displayName }));
+        await ctx.reply(inventoryView(ctx.app, { ownerId: ctx.userId, targetId: target.id }));
     },
     components: {
         async inv(ctx, { action, args }) {
             const [ownerId, targetId, rawCategory, rawPage] = args;
             if (ctx.userId !== ownerId) return ctx.reply(notYourMenu(ownerId, 'inventory'));
-            const name = targetId === ownerId ? ctx.displayName : ctx.app.game.users.displayName(targetId);
             if (action === 'cat') {
                 const category = CATEGORIES[ctx.values[0]] ? ctx.values[0] : 'all';
-                return ctx.update(inventoryView(ctx.app, { ownerId, targetId, name, category, page: 0 }));
+                return ctx.update(inventoryView(ctx.app, { ownerId, targetId, category, page: 0 }));
             }
             const category = CATEGORIES[rawCategory] ? rawCategory : 'all';
-            return ctx.update(inventoryView(ctx.app, { ownerId, targetId, name, category, page: intArg(rawPage, { max: 1000 }) }));
+            return ctx.update(inventoryView(ctx.app, { ownerId, targetId, category, page: intArg(rawPage, { max: 1000 }) }));
         },
     },
 };
@@ -107,7 +97,7 @@ export const item = {
     description: 'Look up an item: value, prices, uses and recipes.',
     options: [opt.string('item', 'The item to look up', { required: true, autocomplete: true })],
     async autocomplete(ctx) {
-        await ctx.autocomplete(matchItems(ctx.app.game.catalog.items, ctx.focused.value).map((i) => ({ name: i.name, value: i.id })));
+        await ctx.autocomplete(itemChoices(ctx.app.game.catalog.items, ctx.focused.value));
     },
     async run(ctx) {
         const game = ctx.app.game;
@@ -149,7 +139,7 @@ export const use = {
         opt.string('quantity', 'How many (default 1, supports "all")', { max_length: 32 }),
     ],
     async autocomplete(ctx) {
-        await ctx.autocomplete(ownedChoices(ctx.app.game, ctx.userId, ctx.focused.value, (i) => Boolean(i.use)));
+        await ctx.autocomplete(ownedItemChoices(ctx.app.game, ctx.userId, ctx.focused.value, (i) => Boolean(i.use)));
     },
     async run(ctx) {
         const game = ctx.app.game;
@@ -265,10 +255,10 @@ export const shop = {
     async autocomplete(ctx) {
         const game = ctx.app.game;
         if (ctx.subcommand === 'sell') {
-            return ctx.autocomplete(ownedChoices(game, ctx.userId, ctx.focused.value, (i) => game.catalog.sellPrice(i) > 0));
+            return ctx.autocomplete(ownedItemChoices(game, ctx.userId, ctx.focused.value, (i) => game.catalog.sellPrice(i) > 0));
         }
         const forSale = [...game.catalog.shopByItem.keys()].map((id) => game.catalog.itemById.get(id));
-        return ctx.autocomplete(matchItems(forSale, ctx.focused.value).map((i) => ({ name: i.name, value: i.id })));
+        return ctx.autocomplete(itemChoices(forSale, ctx.focused.value));
     },
     components: {
         async shop(ctx, { action, args }) {

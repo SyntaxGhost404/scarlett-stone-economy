@@ -72,7 +72,7 @@ export const premium = {
         await ctx.reply(v2([container([
             text(`### Premium\n${status}`),
             separator(),
-            text('**Perks**\n- Much shorter cooldowns on income and game commands\n- Work shifts recharge twice as fast\n- +50% coin multiplier\n- Bonus coins on `/daily`, `/weekly` and `/monthly`'),
+            text('**Perks**\n- Much shorter cooldowns on income and game commands\n- Work shifts recharge twice as fast\n- +50% coin multiplier, 1.25x XP and +10% luck\n- Bonus coins on `/daily`, `/weekly` and `/monthly`'),
             separator(),
             text('-# Unlock Premium with a **Premium Pass** (buy one with gems in `/shop`, then `/use` it).'),
         ], { accent: active ? Colors.gold : Colors.neutral })]));

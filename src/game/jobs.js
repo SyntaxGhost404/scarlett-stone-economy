@@ -153,7 +153,7 @@ export class Jobs {
             const { partialPay, promotionEvery, maxPromotions } = this.game.catalog.settings.work;
             const pay = Math.floor(this.salaryFor(userId, job) * (success ? 1 : partialPay));
             const credited = this.game.economy.credit(userId, pay);
-            this.game.economy.log(userId, { kind: 'work', wallet: credited });
+            this.game.economy.log(userId, { kind: 'work', wallet: credited, details: { context: [`${job.emoji} ${job.name}`] } });
             this.game.stats.inc(userId, 'work_earnings', credited);
             this.game.stats.inc(userId, 'total_shifts');
 
@@ -181,7 +181,7 @@ export class Jobs {
                     userId, job.id, shifts, promotions, earnedStar || prog.star ? 1 : 0,
                 );
             }
-            this.game.progression.addXp(userId, this.game.catalog.settings.xp.profit);
+            this.game.progression.addXp(userId, this.game.catalog.settings.xp.profit, { boosted: true });
             return { success, pay: credited, job, promoted, star, answer: data.answer, options: data.options, chosen: index, kind: data.kind, prompt: data.prompt, shiftsToday, dailyShifts: job.dailyShifts, salary: this.salaryFor(userId, job) };
         });
     }

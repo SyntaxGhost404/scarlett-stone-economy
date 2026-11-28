@@ -6,6 +6,7 @@ import { coins, fmt, possessive, safeName, ts, tree } from '../ui/format.js';
 import { cooldownMessage, errorMessage, expiredMessage, notYourMenu, successMessage } from '../ui/messages.js';
 import { pagerRow, paginate } from '../ui/views.js';
 import { Colors } from '../ui/theme.js';
+import { namedChoices } from './choices.js';
 
 const PER_PAGE = 5;
 const V2_FLAG = 1 << 15;
@@ -168,12 +169,12 @@ export const work = {
     async autocomplete(ctx) {
         const game = ctx.app.game;
         const shifts = game.jobs.totalShifts(ctx.userId);
-        const query = ctx.focused.value.toLowerCase();
-        await ctx.autocomplete(
-            game.catalog.jobs
-                .filter((j) => shifts >= j.requiredShifts && j.name.toLowerCase().includes(query))
-                .map((j) => ({ name: `${j.name} — ${j.salary.toLocaleString('en-US')} per shift`, value: j.id })),
-        );
+        const unlocked = game.catalog.jobs.filter((j) => shifts >= j.requiredShifts);
+        await ctx.autocomplete(namedChoices(unlocked, ctx.focused.value, {
+            keys: (j) => [j.name, j.id.replaceAll('_', ' ')],
+            name: (j) => `${j.name} — ${j.salary.toLocaleString('en-US')} per shift`,
+            value: (j) => j.id,
+        }));
     },
     components: {
         async work(ctx, { action, args }) {

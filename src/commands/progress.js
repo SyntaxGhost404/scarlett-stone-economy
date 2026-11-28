@@ -3,11 +3,14 @@ import { cid, intArg } from '../framework/customId.js';
 import { UserError } from '../errors.js';
 import { button, container, row, separator, stringSelect, text, v2 } from '../ui/components.js';
 import { emojis } from '../ui/emoji.js';
-import { coins, coinsDelta, escapeMarkdown, fmt, percent, progressBar, ts, tree, truncate } from '../ui/format.js';
+import { coins, duration, escapeMarkdown, fmt, percent, progressBar, ts, tree, truncate } from '../ui/format.js';
 import { errorMessage, infoMessage, notYourMenu, successMessage } from '../ui/messages.js';
-import { currencyLabel, itemLabel, pagerRow, rewardLines } from '../ui/views.js';
+import { itemLabel, pagerRow, rewardLines } from '../ui/views.js';
 import { Colors } from '../ui/theme.js';
 import { levelRewards, MAX_LEVEL, xpForNextLevel } from '../game/data/levels.js';
+import { namedChoices } from './choices.js';
+import { MULTIPLIER_KINDS } from '../game/multipliers.js';
+import { LEDGER_FILTERS } from '../game/economy.js';
 
 // ── /advancements levels ────────────────────────────────────────────────────
 
@@ -166,8 +169,7 @@ export const title = {
         },
     },
     async autocomplete(ctx) {
-        const q = ctx.focused.value.toLowerCase();
-        await ctx.autocomplete(ctx.app.game.titles.list(ctx.userId).filter((t) => t.title.toLowerCase().includes(q)).map((t) => ({ name: t.title, value: t.title })));
+        await ctx.autocomplete(namedChoices(ctx.app.game.titles.list(ctx.userId), ctx.focused.value, { keys: (t) => [t.title], name: (t) => t.title, value: (t) => t.title.slice(0, 100) }));
     },
     components: {
         async title(ctx, { args }) {
@@ -182,44 +184,153 @@ export const title = {
 
 // ── /multipliers ────────────────────────────────────────────────────────────
 
+const MULTIPLIER_VIEWS = {
+    coins: {
+        title: 'Coin Multipliers',
+        option: 'Coins',
+        description: 'Extra coins from every earning command',
+        empty: 'You have no coin multipliers yet. Jobs, badges, levels, prestige, Premium and Lucky Clovers all add some.',
+    },
+    xp: {
+        title: 'XP Multipliers',
+        option: 'XP',
+        description: 'Level up faster',
+        empty: 'You have no XP multipliers yet. Premium, Midnight Oil, prestige and a few collectables give you one.',
+    },
+    luck: {
+        title: 'Luck Multipliers',
+        option: 'Luck',
+        description: 'Better odds of success, rare finds and drops',
+        empty: 'You have no luck bonus yet. Lucky Clovers, Premium, prestige and a few collectables give you some.',
+    },
+};
+const MULTIPLIERS_PER_PAGE = 10;
+
+const multiplierValue = (kind, value) => (kind === 'xp' ? `${value.toFixed(2)}x` : `+${fmt(value)}%`);
+
+function multipliersView(app, { ownerId, kind = 'coins', page = 0 }) {
+    const { game } = app;
+    const view = MULTIPLIER_VIEWS[kind];
+    const m = game.multipliers.compute(ownerId, kind);
+    const values = m.sources.map((src) => multiplierValue(kind, src.value));
+    const width = Math.max(0, ...values.map((v) => v.length));
+    const lines = m.sources.map((src, i) => {
+        const item = src.item ? game.catalog.itemById.get(src.item) : null;
+        const expires = src.expiresAt ? ` (expires ${ts(src.expiresAt)})` : '';
+        return `\` ${values[i].padStart(width)} \` ${item ? `${emojis.of(item)} ` : ''}${escapeMarkdown(src.name)}${expires}`;
+    });
+    const pages = Math.max(1, Math.ceil(lines.length / MULTIPLIERS_PER_PAGE));
+    const current = Math.min(Math.max(0, page), pages - 1);
+    const shown = lines.slice(current * MULTIPLIERS_PER_PAGE, (current + 1) * MULTIPLIERS_PER_PAGE);
+    const capped = m.capped ? ` (capped, would be ${multiplierValue(kind, m.raw)})` : '';
+    return v2([container([
+        text(`### Your ${view.title}\nTotal: **${multiplierValue(kind, m.total)}**${capped}`),
+        separator(),
+        text(shown.length ? shown.join('\n') : `-# ${view.empty}`),
+        separator(),
+        text(`-# Page ${fmt(current + 1)} of ${fmt(pages)}`),
+        row(stringSelect({
+            id: cid('mult', 'kind', ownerId),
+            placeholder: 'Choose a multiplier',
+            options: MULTIPLIER_KINDS.map((k) => ({ label: MULTIPLIER_VIEWS[k].option, value: k, description: MULTIPLIER_VIEWS[k].description, default: k === kind })),
+        })),
+        pagerRow({
+            back: cid('mult', 'page', ownerId, kind, current - 1, 'b'),
+            refresh: cid('mult', 'page', ownerId, kind, current, 'r'),
+            next: cid('mult', 'page', ownerId, kind, current + 1, 'n'),
+            page: current,
+            pages,
+        }),
+    ], { accent: Colors.gold })]);
+}
+
 export const multipliers = {
     name: 'multipliers',
-    description: 'See every bonus boosting your coin rewards.',
+    description: 'See every bonus boosting your coins, XP and luck.',
     async run(ctx) {
-        const game = ctx.app.game;
-        const m = game.multipliers.compute(ctx.userId);
-        const lines = m.sources.map((s) => `\` +${s.value}% \` ${escapeMarkdown(s.name)}`);
-        await ctx.reply(v2([container([
-            text(`### Coin Multipliers\n-# Total: **+${m.total}%**${m.capped ? ` (capped, raw +${m.raw}%)` : ''}`),
-            separator(),
-            text(lines.length ? lines.join('\n') : '-# No active multipliers yet.'),
-            separator(),
-            text('-# Boost it with a job, badges, levels, prestige, Premium or a Lucky Clover. Applies to /beg, /search, /crime, /dig, /fish, /hunt, /postmemes, /trivia and /highlow.'),
-        ], { accent: Colors.gold })]));
+        await ctx.reply(multipliersView(ctx.app, { ownerId: ctx.userId }));
+    },
+    components: {
+        async mult(ctx, { action, args }) {
+            const [ownerId, rawKind, rawPage] = args;
+            if (ctx.userId !== ownerId) return ctx.reply(notYourMenu(ownerId, 'multipliers'));
+            if (action === 'kind') {
+                const kind = MULTIPLIER_KINDS.includes(ctx.values[0]) ? ctx.values[0] : 'coins';
+                return ctx.update(multipliersView(ctx.app, { ownerId, kind }));
+            }
+            const kind = MULTIPLIER_KINDS.includes(rawKind) ? rawKind : 'coins';
+            return ctx.update(multipliersView(ctx.app, { ownerId, kind, page: intArg(rawPage, { max: 100 }) }));
+        },
     },
 };
 
 // ── /currencylog ────────────────────────────────────────────────────────────
 
 const LOG_PER_PAGE = 5;
-const LOG_LINES_PER_ENTRY = 5;
+const LOG_LINES_PER_ENTRY = 6;
 const LOG_BUDGET = 3300;
 
-function logView(app, { ownerId, page = 0 }) {
+/** Ledger kinds that came from running a command, shown as "Command: <name>". */
+const COMMAND_KINDS = {
+    deposit: 'deposit', withdraw: 'withdraw', beg: 'beg', search: 'search', crime: 'crime', 'crime fine': 'crime',
+    dig: 'dig', fish: 'fish', hunt: 'hunt', postmemes: 'postmemes', trivia: 'trivia', 'high-low': 'highlow',
+    slots: 'slots', 'snake eyes': 'snakeeyes', work: 'work', adventure: 'adventure', 'adventure start': 'adventure',
+    crafting: 'craft', 'shop purchase': 'shop', 'sold items': 'shop',
+    'shared coins': 'friends', 'received coins': 'friends', 'shared items': 'friends', 'received items': 'friends',
+};
+const REWARD_TITLES = {
+    daily: 'Daily Command', 'daily login reward': 'Daily Login Reward', weekly: 'Weekly Command', monthly: 'Monthly Command',
+    'level up': 'Level Up', achievement: 'Achievement Reward', prestige: 'Prestige', 'prestige reward': 'Prestige Reward',
+    'admin grant': 'Admin Grant', 'admin revoke': 'Admin Revoke',
+};
+const CURRENCY_NAMES = { gems: ['gems', 'Gems'], fish_tokens: ['fishToken', 'Fish Tokens'], skin_fragments: ['skinFragments', 'Skin Fragments'] };
+
+function logTitle(game, e, details) {
+    if (COMMAND_KINDS[e.kind]) return `Command: ${COMMAND_KINDS[e.kind]}`;
+    if (REWARD_TITLES[e.kind]) return REWARD_TITLES[e.kind];
+    if (e.kind === 'item use') return `Item Use: ${game.catalog.itemById.get(details.item)?.name ?? 'Item'}`;
+    const legacy = /^(?:used|opened) (.+)$/.exec(e.kind); // entries written before item uses were merged
+    if (legacy) return `Item Use: ${legacy[1]}`;
+    return e.kind.charAt(0).toUpperCase() + e.kind.slice(1);
+}
+
+const signed = (n, label) => `${n < 0 ? '- ' : ''}${label}`;
+
+function logLines(game, e, details) {
+    const context = (details.context ?? []).map((c) => escapeMarkdown(truncate(String(c), 60)));
+    if (e.counterparty) context.push(e.kind.startsWith('admin') ? `by <@${e.counterparty}>` : `with <@${e.counterparty}>`);
+    const values = [];
+    if (e.wallet_delta) values.push(signed(e.wallet_delta, `${coins(Math.abs(e.wallet_delta))} in pocket`));
+    if (e.bank_delta) values.push(signed(e.bank_delta, `${coins(Math.abs(e.bank_delta))} in bank`));
+    for (const it of JSON.parse(e.items)) values.push(signed(it.qty, itemLabel(game.catalog, it.id, Math.abs(it.qty))));
+    for (const [currency, amount] of Object.entries(JSON.parse(e.currencies))) {
+        const [emoji, name] = CURRENCY_NAMES[currency] ?? [null, currency];
+        values.push(signed(amount, `${fmt(Math.abs(amount))} ${emoji ? `${emojis.ui(emoji)} ` : ''}${name}`));
+    }
+    if (details.bankSpace) values.push(`${coins(details.bankSpace)} bank space`);
+    if (details.xp) values.push(`${fmt(details.xp)} XP`);
+    for (const effect of details.effects ?? []) values.push(`${effect.label} for ${duration(effect.durationMs)}`);
+    for (const t of [details.title ?? []].flat()) values.push(`'${escapeMarkdown(truncate(t, 40))}' Title`);
+    const shown = values.length > LOG_LINES_PER_ENTRY ? [...values.slice(0, LOG_LINES_PER_ENTRY - 1), `…and ${fmt(values.length - LOG_LINES_PER_ENTRY + 1)} more`] : values;
+    return [...context, ts(e.created_at), ...shown];
+}
+
+function logEntry(game, e) {
+    let details = {};
+    try {
+        details = JSON.parse(e.details ?? '{}') ?? {};
+    } catch {
+        details = {};
+    }
+    return `**${escapeMarkdown(truncate(logTitle(game, e, details), 60))}**\n${tree(logLines(game, e, details))}`;
+}
+
+function logView(app, { ownerId, filter = 'all', page = 0 }) {
     const { game } = app;
-    const total = game.economy.ledgerCount(ownerId);
+    const total = game.economy.ledgerCount(ownerId, { filter });
     const pages = Math.max(1, Math.ceil(total / LOG_PER_PAGE));
     const current = Math.min(Math.max(0, page), pages - 1);
-    const entries = game.economy.ledger(ownerId, { limit: LOG_PER_PAGE, offset: current * LOG_PER_PAGE }).map((e) => {
-        const lines = [];
-        if (e.wallet_delta) lines.push(`${coinsDelta(e.wallet_delta)} wallet`);
-        if (e.bank_delta) lines.push(`${coinsDelta(e.bank_delta)} bank`);
-        for (const it of JSON.parse(e.items)) lines.push(`${it.qty > 0 ? '+' : '-'}${itemLabel(game.catalog, it.id, Math.abs(it.qty))}`);
-        for (const [c, v] of Object.entries(JSON.parse(e.currencies))) lines.push(`${v > 0 ? '+' : '-'}${currencyLabel(c, Math.abs(v))}`);
-        if (e.counterparty) lines.push(`with <@${e.counterparty}>`);
-        const shown = lines.length > LOG_LINES_PER_ENTRY ? [...lines.slice(0, LOG_LINES_PER_ENTRY - 1), `…and ${lines.length - LOG_LINES_PER_ENTRY + 1} more`] : lines;
-        return `**${escapeMarkdown(truncate(e.kind, 40))}** · ${ts(e.created_at)}${shown.length ? `\n${tree(shown)}` : ''}`;
-    });
+    const entries = game.economy.ledger(ownerId, { limit: LOG_PER_PAGE, offset: current * LOG_PER_PAGE, filter }).map((e) => logEntry(game, e));
     // Never exceed the text budget, whatever the entries contain.
     let used = 0;
     const fitted = [];
@@ -229,16 +340,22 @@ function logView(app, { ownerId, page = 0 }) {
         used += entry.length + 1;
     }
     if (fitted.length < entries.length) fitted.push(`-# …${entries.length - fitted.length} more on this page were too long to show.`);
+    const empty = filter === 'all' ? '-# No transactions yet.' : '-# No transactions match this filter.';
     return v2([container([
-        text(`### Currency Log\n-# Your latest ${fmt(Math.min(total, game.catalog.settings.ledger.keepPerUser))} transactions`),
+        text('### Currency Log'),
         separator(),
-        text(fitted.length ? fitted.join('\n') : '-# No transactions yet.'),
+        text(fitted.length ? fitted.join('\n') : empty),
         separator(),
-        text(`-# Page ${current + 1} of ${pages}`),
+        text(`-# Page ${fmt(current + 1)} of ${fmt(pages)}`),
+        row(stringSelect({
+            id: cid('log', 'filter', ownerId),
+            placeholder: 'Filter transactions',
+            options: Object.entries(LEDGER_FILTERS).map(([value, f]) => ({ label: f.label, value, default: value === filter })),
+        })),
         pagerRow({
-            back: cid('log', 'page', ownerId, current - 1, 'b'),
-            refresh: cid('log', 'page', ownerId, current, 'r'),
-            next: cid('log', 'page', ownerId, current + 1, 'n'),
+            back: cid('log', 'page', ownerId, filter, current - 1, 'b'),
+            refresh: cid('log', 'page', ownerId, filter, current, 'r'),
+            next: cid('log', 'page', ownerId, filter, current + 1, 'n'),
             page: current,
             pages,
         }),
@@ -252,11 +369,15 @@ export const currencylog = {
         await ctx.reply({ ...logView(ctx.app, { ownerId: ctx.userId }), ephemeral: true });
     },
     components: {
-        async log(ctx, { args }) {
-            const [ownerId, rawPage] = args;
+        async log(ctx, { action, args }) {
+            const [ownerId, rawFilter, rawPage] = args;
             if (ctx.userId !== ownerId) return ctx.reply(notYourMenu(ownerId, 'currencylog'));
-            return ctx.update(logView(ctx.app, { ownerId, page: intArg(rawPage, { max: 1000 }) }));
+            if (action === 'filter') {
+                const filter = LEDGER_FILTERS[ctx.values[0]] ? ctx.values[0] : 'all';
+                return ctx.update(logView(ctx.app, { ownerId, filter }));
+            }
+            const filter = LEDGER_FILTERS[rawFilter] ? rawFilter : 'all';
+            return ctx.update(logView(ctx.app, { ownerId, filter, page: intArg(rawPage, { max: 1000 }) }));
         },
     },
 };
-

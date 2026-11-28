@@ -3,6 +3,28 @@ import { UserError } from '../errors.js';
 
 const CURRENCY_COLUMNS = { gems: 'gems', fish_tokens: 'fish_tokens', skin_fragments: 'skin_fragments' };
 
+const kinds = (...list) => `kind IN (${list.map((k) => `'${k}'`).join(', ')})`;
+
+/** Currency-log filters. The SQL is static (never built from user input). */
+export const LEDGER_FILTERS = {
+    all: { label: 'All', sql: '1' },
+    pocket: { label: 'Pocket', sql: 'wallet_delta <> 0' },
+    bank: { label: 'Bank', sql: 'bank_delta <> 0' },
+    items: { label: 'Items', sql: "items <> '[]'" },
+    gems: { label: 'Gems', sql: "json_extract(currencies, '$.gems') IS NOT NULL" },
+    fish_tokens: { label: 'Fish Tokens', sql: "json_extract(currencies, '$.fish_tokens') IS NOT NULL" },
+    skin_fragments: { label: 'Skin Fragments', sql: "json_extract(currencies, '$.skin_fragments') IS NOT NULL" },
+    xp: { label: 'XP', sql: "json_extract(details, '$.xp') IS NOT NULL" },
+    titles: { label: 'Titles', sql: "json_extract(details, '$.title') IS NOT NULL" },
+    boosts: { label: 'Boosts', sql: "json_extract(details, '$.effects') IS NOT NULL" },
+    rewards: { label: 'Rewards', sql: kinds('daily', 'daily login reward', 'weekly', 'monthly', 'level up', 'achievement', 'prestige reward') },
+    gambling: { label: 'Gambling', sql: kinds('slots', 'snake eyes', 'high-low') },
+    adventure: { label: 'Adventure', sql: "kind LIKE 'adventure%'" },
+    friends: { label: 'Friends', sql: kinds('shared coins', 'received coins', 'shared items', 'received items') },
+    items_used: { label: 'Item Use', sql: "kind = 'item use'" },
+    admin: { label: 'Admin', sql: "kind LIKE 'admin %'" },
+};
+
 /** Explains an unparseable or zero amount in plain words. */
 export function amountError(parsed, noun = 'amount') {
     if (parsed.reason === 'too_large') return `That ${noun} is far too large.`;
@@ -42,21 +64,29 @@ export class Economy {
 
     // ── Ledger ───────────────────────────────────────────────────────────────
 
-    log(userId, { kind, wallet = 0, bank = 0, items = [], currencies = {}, counterparty = null }) {
+    /**
+     * Records one currency-log entry. `details` holds context for the log view:
+     * `{ context?: string[], item?: id, title?: string, xp?: number, bankSpace?: number, effects?: { label, durationMs }[] }`.
+     */
+    log(userId, { kind, wallet = 0, bank = 0, items = [], currencies = {}, counterparty = null, details = {} }) {
         const row = this.db.get('SELECT wallet, bank FROM users WHERE id = ?', userId) ?? { wallet: 0, bank: 0 };
+        const clean = Object.fromEntries(Object.entries(details).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0)));
         this.db.run(
-            `INSERT INTO ledger (user_id, kind, wallet_delta, bank_delta, items, currencies, counterparty, wallet_after, bank_after, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            userId, kind, wallet, bank, JSON.stringify(items), JSON.stringify(currencies), counterparty, row.wallet, row.bank, this.game.now(),
+            `INSERT INTO ledger (user_id, kind, wallet_delta, bank_delta, items, currencies, counterparty, wallet_after, bank_after, created_at, details)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            userId, kind, wallet, bank, JSON.stringify(items), JSON.stringify(currencies), counterparty, row.wallet, row.bank, this.game.now(), JSON.stringify(clean),
         );
     }
 
-    ledger(userId, { limit = 10, offset = 0 } = {}) {
-        return this.db.all('SELECT * FROM ledger WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?', userId, limit, offset);
+    /** Currency-log entries, newest first, optionally narrowed by one of LEDGER_FILTERS. */
+    ledger(userId, { limit = 10, offset = 0, filter = 'all' } = {}) {
+        const where = LEDGER_FILTERS[filter]?.sql ?? '1';
+        return this.db.all(`SELECT * FROM ledger WHERE user_id = ? AND (${where}) ORDER BY id DESC LIMIT ? OFFSET ?`, userId, limit, offset);
     }
 
-    ledgerCount(userId) {
-        return this.db.get('SELECT COUNT(*) AS n FROM ledger WHERE user_id = ?', userId).n;
+    ledgerCount(userId, { filter = 'all' } = {}) {
+        const where = LEDGER_FILTERS[filter]?.sql ?? '1';
+        return this.db.get(`SELECT COUNT(*) AS n FROM ledger WHERE user_id = ? AND (${where})`, userId).n;
     }
 
     // ── Wallet primitives (call inside a transaction) ────────────────────────
@@ -117,7 +147,7 @@ export class Economy {
      * @param {{ coins?: number, items?: {id: string, qty: number}[], gems?: number, fish_tokens?: number, skin_fragments?: number, title?: string }} rewards
      * @returns the rewards actually granted (coins can be clamped at the wallet cap).
      */
-    grant(userId, rewards, { kind, counterparty = null } = {}) {
+    grant(userId, rewards, { kind, counterparty = null, details = {} } = {}) {
         return this.game.tx(() => {
             this.game.users.ensure(userId);
             const granted = { coins: 0, items: [], gems: 0, fish_tokens: 0, skin_fragments: 0, title: null };
@@ -131,8 +161,8 @@ export class Economy {
             }
             if (rewards.title && this.game.titles.unlock(userId, rewards.title)) granted.title = rewards.title;
             const currencies = Object.fromEntries(Object.keys(CURRENCY_COLUMNS).filter((c) => granted[c]).map((c) => [c, granted[c]]));
-            if (kind && (granted.coins || granted.items.length || Object.keys(currencies).length)) {
-                this.log(userId, { kind, wallet: granted.coins, items: granted.items, currencies, counterparty });
+            if (kind && (granted.coins || granted.items.length || Object.keys(currencies).length || granted.title || details.title)) {
+                this.log(userId, { kind, wallet: granted.coins, items: granted.items, currencies, counterparty, details: { ...details, title: granted.title ?? details.title } });
             }
             return granted;
         });

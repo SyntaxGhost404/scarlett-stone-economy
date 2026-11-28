@@ -1,8 +1,18 @@
 import { MAX_COINS, parseAmount } from './amount.js';
 import { amountError } from './economy.js';
+import { bestMatch, fuzzyRank } from './search.js';
 import { UserError } from '../errors.js';
 
 const MAX_OPEN_AT_ONCE = 100;
+
+/** The strings an item can be found by: its name, its id with spaces, and any aliases. */
+export const itemKeys = (item) => [item.name, item.id.replaceAll('_', ' '), ...(item.aliases ?? [])];
+
+/** Formats "**A**", "**A** or **B**", "**A**, **B** or **C**". */
+function orList(names) {
+    const bold = names.map((n) => `**${n}**`);
+    return bold.length <= 1 ? bold.join('') : `${bold.slice(0, -1).join(', ')} or ${bold.at(-1)}`;
+}
 
 function addTo(map, id, qty) {
     map.set(id, (map.get(id) ?? 0) + qty);
@@ -17,10 +27,20 @@ export class Items {
         return this.game.catalog;
     }
 
-    requireItem(itemId) {
-        const item = this.catalog.itemById.get(itemId);
-        if (!item) throw new UserError('That item does not exist. Pick one from the suggestions.', { title: 'Unknown item' });
-        return item;
+    /**
+     * Resolves an item from an autocomplete value (its id) or from typed text ("duct tape", "ductape", "dimond").
+     * Ambiguous text is refused with suggestions rather than guessed, because the item may be sold or shared next.
+     */
+    requireItem(input) {
+        const exact = this.catalog.itemById.get(input);
+        if (exact) return exact;
+        const match = bestMatch(this.catalog.items, input, { keys: itemKeys });
+        if (match) return match;
+        const suggestions = fuzzyRank(this.catalog.items, input, { keys: itemKeys, limit: 3 }).map((r) => r.entry.name);
+        throw new UserError(
+            suggestions.length ? `There's more than one item that could be. Did you mean ${orList(suggestions)}?` : 'That item does not exist. Pick one from the suggestions.',
+            { title: suggestions.length ? 'Which item?' : 'Unknown item' },
+        );
     }
 
     /** Parses a quantity against `available` (supports "all", "half", "50%", "1k"…). */
@@ -61,6 +81,8 @@ export class Items {
             this.game.stats.inc(userId, 'items_used', qty);
 
             const result = { item, qty, type: item.use.type, remaining: owned - qty };
+            // One currency-log entry per use: the items spent plus whatever they produced.
+            const entry = { items: [{ id: item.id, qty: -qty }], wallet: 0, currencies: {}, details: { item: item.id } };
             switch (item.use.type) {
                 case 'bankSpace': {
                     let added = 0;
@@ -70,28 +92,35 @@ export class Items {
                     this.game.users.update(userId, { bank_bonus: user.bank_bonus + added });
                     result.added = added;
                     result.capacity = this.game.economy.bankCapacity(this.game.users.get(userId));
+                    entry.details.bankSpace = added;
                     break;
                 }
                 case 'lootbox': {
                     const loot = this.rollLoot(item.id, qty);
-                    result.granted = this.game.economy.grant(userId, loot, { kind: `opened ${item.name}` });
+                    result.granted = this.game.economy.grant(userId, loot);
+                    entry.wallet = result.granted.coins;
+                    entry.items.push(...result.granted.items);
+                    for (const currency of ['gems', 'fish_tokens', 'skin_fragments']) if (result.granted[currency]) entry.currencies[currency] = result.granted[currency];
                     break;
                 }
                 case 'effect':
                     result.effect = item.use.effect;
                     result.expiresAt = this.game.effects.apply(userId, item.use.effect, item.use.duration * qty);
+                    entry.details.effects = this.game.multipliers.effectPerks(item.use.effect).map((label) => ({ label, durationMs: item.use.duration * qty }));
                     break;
                 case 'xp':
                     result.xp = item.use.amount * qty;
                     this.game.progression.addXp(userId, result.xp);
+                    entry.details.xp = result.xp;
                     break;
                 case 'premium':
                     result.until = this.game.effects.grantPremium(userId, item.use.duration * qty);
+                    entry.details.effects = [{ label: 'Premium', durationMs: item.use.duration * qty }];
                     break;
                 default:
                     throw new Error(`Unhandled use type ${item.use.type}`);
             }
-            this.game.economy.log(userId, { kind: `used ${item.name}`, items: [{ id: item.id, qty: -qty }] });
+            this.game.economy.log(userId, { kind: 'item use', ...entry });
             return result;
         });
     }
