@@ -1,0 +1,101 @@
+// Loot tables for items with `use: { type: 'lootbox' }`.
+// Each box rolls `rolls` times on `drops` (weights are relative, they do not need to sum to 100),
+// plus a coin range and optional currency ranges.
+
+export const lootboxes = {
+    normie_box: {
+        coins: [5_000, 20_000],
+        rolls: 2,
+        drops: [
+            { id: 'apple', weight: 25, qty: [1, 3] },
+            { id: 'cookie', weight: 25, qty: [2, 5] },
+            { id: 'candy', weight: 15, qty: [1, 4] },
+            { id: 'duct_tape', weight: 12, qty: [1, 2] },
+            { id: 'scrap_metal', weight: 12, qty: [1, 3] },
+            { id: 'plank', weight: 8, qty: [1, 2] },
+            { id: 'adventure_ticket', weight: 2, qty: [1, 1] },
+            { id: 'lucky_clover', weight: 1, qty: [1, 1] },
+        ],
+        currencies: { skin_fragments: [5, 15] },
+    },
+    daily_box: {
+        coins: [15_000, 45_000],
+        rolls: 2,
+        drops: [
+            { id: 'pizza', weight: 20, qty: [1, 2] },
+            { id: 'duct_tape', weight: 20, qty: [1, 3] },
+            { id: 'energy_drink', weight: 15, qty: [1, 1] },
+            { id: 'string', weight: 15, qty: [2, 4] },
+            { id: 'adventure_ticket', weight: 10, qty: [1, 1] },
+            { id: 'normie_box', weight: 10, qty: [1, 1] },
+            { id: 'lucky_clover', weight: 6, qty: [1, 1] },
+            { id: 'bank_note', weight: 4, qty: [1, 1] },
+        ],
+        currencies: { skin_fragments: [10, 30], gems: [0, 2] },
+    },
+    grind_pack: {
+        coins: [25_000, 75_000],
+        rolls: 3,
+        drops: [
+            { id: 'shovel', weight: 18, qty: [1, 1] },
+            { id: 'fishing_pole', weight: 15, qty: [1, 1] },
+            { id: 'hunting_bow', weight: 15, qty: [1, 1] },
+            { id: 'duct_tape', weight: 18, qty: [2, 4] },
+            { id: 'energy_drink', weight: 14, qty: [1, 2] },
+            { id: 'laptop', weight: 8, qty: [1, 1] },
+            { id: 'circuit_board', weight: 7, qty: [1, 1] },
+            { id: 'bank_note', weight: 5, qty: [1, 1] },
+        ],
+        currencies: { skin_fragments: [20, 50] },
+    },
+    work_box: {
+        coins: [100_000, 300_000],
+        rolls: 3,
+        drops: [
+            { id: 'energy_drink', weight: 25, qty: [1, 3] },
+            { id: 'laptop', weight: 15, qty: [1, 1] },
+            { id: 'circuit_board', weight: 15, qty: [1, 2] },
+            { id: 'bank_note', weight: 15, qty: [1, 2] },
+            { id: 'golden_toad', weight: 8, qty: [1, 1] },
+            { id: 'grind_pack', weight: 12, qty: [1, 1] },
+            { id: 'gold_nugget', weight: 10, qty: [1, 2] },
+        ],
+        currencies: { skin_fragments: [30, 80], gems: [1, 5] },
+    },
+    gem_box: {
+        coins: [0, 0],
+        rolls: 1,
+        drops: [
+            { id: 'diamond', weight: 10, qty: [1, 1] },
+            { id: 'lucky_clover', weight: 45, qty: [1, 2] },
+            { id: 'bank_note', weight: 45, qty: [1, 2] },
+        ],
+        currencies: { gems: [15, 40] },
+    },
+    mythic_box: {
+        coins: [1_000_000, 5_000_000],
+        rolls: 4,
+        drops: [
+            { id: 'diamond', weight: 30, qty: [1, 2] },
+            { id: 'stardust_jar', weight: 12, qty: [1, 1] },
+            { id: 'ancient_coin', weight: 25, qty: [1, 3] },
+            { id: 'gem_box', weight: 20, qty: [1, 1] },
+            { id: 'dragon', weight: 4, qty: [1, 1] },
+            { id: 'kraken', weight: 4, qty: [1, 1] },
+            { id: 'royal_crown', weight: 5, qty: [1, 1] },
+        ],
+        currencies: { gems: [20, 60], skin_fragments: [100, 250] },
+    },
+    prestige_pack: {
+        coins: [5_000_000, 10_000_000],
+        rolls: 5,
+        drops: [
+            { id: 'bank_note', weight: 30, qty: [2, 5] },
+            { id: 'work_box', weight: 20, qty: [1, 2] },
+            { id: 'grind_pack', weight: 25, qty: [1, 3] },
+            { id: 'diamond', weight: 15, qty: [1, 2] },
+            { id: 'mythic_box', weight: 10, qty: [1, 1] },
+        ],
+        currencies: { gems: [50, 100] },
+    },
+};
